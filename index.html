@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>LecMorph — Умный автоконспект лекций</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Unbounded:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script async id="katex-script" src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308080c'/%3E%3Cpath d='M18 4C18.8 8.2 20.2 11.2 22.8 13C19.6 12.4 16.4 12.4 13.2 13C15.8 11.2 17.2 8.2 18 4Z' fill='%23655EE8'/%3E%3Cpath d='M4 16C8.2 15.2 11.2 13.8 13 11.2C12.4 14.4 12.4 17.6 13 20.8C11.2 18.2 8.2 16.8 4 16Z' fill='%235752DC'/%3E%3Cpath d='M18 28C17.2 23.8 15.8 20.8 13.2 19C16.4 19.6 19.6 19.6 22.8 19C20.2 20.8 18.8 23.8 18 28Z' fill='%239455F5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css?v=20261227d">
+</head>
+<body>
+
+  <div id="lecmorph-app">
+
+    <header class="app-header">
+      <div class="header-left">
+        <button class="btn-history-toggle" id="btn-toggle-history" type="button" title="История конспектов" aria-label="История конспектов">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="4" y1="9" x2="20" y2="9"></line>
+            <line x1="4" y1="15" x2="20" y2="15"></line>
+          </svg>
+        </button>
+        <div class="brand-lockup" aria-label="LecMorph 10И">
+          <div class="brand-logo-wrap">
+            <svg class="brand-star-rays" viewBox="0 0 36 44" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="lm-ray-top" x1="18" y1="1" x2="26" y2="13" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#6A64EE"/>
+                  <stop offset="100%" stop-color="#534BD4"/>
+                </linearGradient>
+                <linearGradient id="lm-ray-left" x1="1" y1="22" x2="13" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#5954DF"/>
+                  <stop offset="100%" stop-color="#4A42C6"/>
+                </linearGradient>
+                <linearGradient id="lm-ray-bot" x1="18" y1="31" x2="26" y2="43" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#864EEB"/>
+                  <stop offset="100%" stop-color="#9A5BF7"/>
+                </linearGradient>
+              </defs>
+              <path d="M22.5 1.5C23.4 6.2 25.0 9.6 27.8 11.8C24.3 11.1 20.7 11.1 17.2 11.8C20.0 9.6 21.6 6.2 22.5 1.5Z" fill="url(#lm-ray-top)"/>
+              <path d="M1.5 22C6.2 21.1 9.6 19.5 11.8 16.7C11.1 20.2 11.1 23.8 11.8 27.3C9.6 24.5 6.2 22.9 1.5 22Z" fill="url(#lm-ray-left)"/>
+              <path d="M22.5 42.5C21.6 37.8 20.0 34.4 17.2 32.2C20.7 32.9 24.3 32.9 27.8 32.2C25.0 34.4 23.4 37.8 22.5 42.5Z" fill="url(#lm-ray-bot)"/>
+            </svg>
+            <h1 class="brand-wordmark">LECMORPH</h1>
+          </div>
+          <span class="badge-tag">10И</span>
+        </div>
+      </div>
+
+      <div class="header-center">
+        <div class="recording-badge" id="recording-badge">
+          <span class="pulse-dot"></span>
+          <span id="recording-status-text">Готов к уроку</span>
+          <span class="timer-display" id="timer-display">00:00</span>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <button class="btn btn-outline-pill btn-icon-only-mobile" id="btn-auth-profile" type="button" title="Аккаунт и регистрация">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span class="btn-text" id="auth-profile-label">Войти</span>
+        </button>
+        <button class="btn btn-violet btn-icon-only-mobile" id="btn-load-demo" type="button" title="Запустить демо-урок">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          <span class="btn-text">Демо-урок</span>
+        </button>
+        <button class="btn btn-primary btn-iridescent" id="btn-toggle-record" type="button">
+          <span class="btn-icon record-glyph" id="record-icon" aria-hidden="true"></span>
+          <span id="record-btn-text">Начать урок</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="history-drawer-backdrop hidden" id="history-drawer-backdrop"></div>
+    <aside class="history-drawer" id="history-drawer">
+      <div class="history-drawer-top">
+        <button class="btn btn-primary full-width" id="btn-new-lesson" type="button">
+          + Новый конспект
+        </button>
+        <button class="modal-close-btn" id="btn-close-history" type="button" title="Скрыть панель">✕</button>
+      </div>
+      <div class="history-drawer-section">
+        <span>История уроков</span>
+        <span class="history-count-pill" id="history-count-pill">0</span>
+      </div>
+      <div class="history-list" id="history-list">
+        <div class="history-empty">Сохранённых уроков пока нет. Начните запись или запустите демо.</div>
+      </div>
+    </aside>
+
+    <nav class="mobile-nav-bar" id="mobile-nav-bar">
+      <button class="mobile-nav-btn active" id="btn-tab-feed" data-view="feed">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="16" y1="13" x2="8" y2="13"></line>
+          <line x1="16" y1="17" x2="8" y2="17"></line>
+          <polyline points="10 9 9 9 8 9"></polyline>
+        </svg>
+        <span>Лента</span>
+        <span class="mobile-badge" id="m-badge-words">0</span>
+      </button>
+
+      <button class="mobile-nav-btn" id="btn-tab-tools" data-view="tools">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <rect x="3" y="16" width="18" height="6" rx="2"></rect>
+        </svg>
+        <span>Аудио и Доска</span>
+      </button>
+
+      <button class="mobile-nav-btn" id="btn-tab-summary" data-view="summary">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <path d="m9 12 2 2 4-4"></path>
+        </svg>
+        <span>Шпора & ИИ</span>
+        <span class="mobile-badge warn" id="m-badge-radar">0</span>
+      </button>
+    </nav>
+
+    <main class="app-body" id="app-body">
+
+      <aside class="sidebar-left view-pane" id="pane-tools">
+
+        <div class="panel-card whisper-control-card">
+          <div class="whisper-header">
+            <span class="whisper-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="23"></line>
+                <line x1="8" y1="23" x2="16" y2="23"></line>
+              </svg>
+              <strong>Распознавание речи</strong>
+            </span>
+            <span class="whisper-badge" id="whisper-badge">Проверка...</span>
+          </div>
+
+          <p class="panel-desc" id="yandex-card-desc">Облачное распознавание речи через Yandex SpeechKit API:</p>
+
+          <div class="inline-server-notice hidden" id="yandex-server-notice"></div>
+
+          <div class="inline-api-box hidden" id="yandex-api-inline-box">
+            <div class="form-field">
+              <label for="inline-yandex-api-key">API-ключ Yandex SpeechKit:</label>
+              <div class="input-with-action">
+                <input type="password" id="inline-yandex-api-key" placeholder="Вставьте ключ AQVN..." autocomplete="new-password" spellcheck="false">
+                <button class="btn-toggle-vis" type="button" data-toggle-input="inline-yandex-api-key" title="Показать/скрыть" aria-label="Показать или скрыть ключ"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+              </div>
+            </div>
+            <div class="inline-api-actions">
+              <button class="btn btn-primary btn-sm" type="button" id="btn-inline-yandex-save">Сохранить ключ</button>
+              <button class="btn btn-secondary btn-sm" type="button" id="btn-inline-yandex-guide">Инструкция</button>
+            </div>
+          </div>
+
+          <div class="engine-panel-section" id="section-yandex">
+            <div class="whisper-file-upload" id="media-drop-zone">
+              <label for="audio-file-input" class="btn-file-label" title="Выберите видео или аудиофайл, либо перетащите его сюда">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span>Загрузить видео / аудиофайл</span>
+              </label>
+              <input type="file" id="audio-file-input" accept="audio/*,video/*,.mp4,.mkv,.webm,.mov,.avi,.m4v,.mp3,.wav,.ogg,.m4a,.aac,.flac" style="display: none;">
+            </div>
+
+            <div class="video-url-box" id="video-url-box">
+              <label class="video-url-label" for="video-url-input">Или видеоурок по ссылке (Rutube, YouTube, VK...):</label>
+              <div class="video-url-bar">
+                <input type="url" id="video-url-input" placeholder="https://rutube.ru/... или youtube.com/..." autocomplete="off" spellcheck="false">
+                <button class="btn btn-primary btn-sm" type="button" id="btn-video-url-start">Взять</button>
+              </div>
+              <div class="video-url-hint" id="video-url-hint">Поддерживаются Rutube, YouTube, VK Видео, Dzen, Vimeo и прямые ссылки на видео.</div>
+            </div>
+
+            <div class="whisper-progress-box hidden" id="media-progress-box">
+              <div class="progress-meta-row">
+                <span class="progress-title-text" id="media-progress-title">Обработка видео...</span>
+                <button class="link-inline-btn progress-cancel-btn" type="button" id="btn-cancel-media-job">Отмена</button>
+              </div>
+              <div class="progress-bar-wrap">
+                <div class="progress-bar-fill" id="media-progress-fill"></div>
+              </div>
+              <div class="progress-status-text" id="media-progress-status">Подготовка...</div>
+            </div>
+
+            <div class="inline-api-links" id="yandex-inline-links">
+              <button type="button" class="link-inline-btn" id="btn-yandex-change-key">Сменить API-ключ</button>
+              <button type="button" class="link-inline-btn" id="btn-yandex-guide-link">Инструкция</button>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="panel-card board-card">
+          <h2 class="panel-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+            Снимок доски
+          </h2>
+          <p class="panel-desc">Сфоткай формулу со смартфона или выбери пример — фото привяжется к секунде лекции.</p>
+
+          <div class="board-action-box">
+            <button class="btn btn-accent full-width" id="btn-snap-board">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+              Сфоткать доску с камеры
+            </button>
+            <input type="file" id="board-file-input" accept="image/*" capture="environment" style="display: none;">
+
+            <div class="quick-presets">
+              <span class="preset-label">Готовые примеры формул:</span>
+              <div class="preset-buttons">
+                <button class="btn-chip" data-preset="formula">II Закон Ньютона</button>
+                <button class="btn-chip" data-preset="circuit">Закон Ома</button>
+                <button class="btn-chip" data-preset="geometry">Сохр. энергии</button>
+                <button class="btn-chip" data-preset="friction">Сила трения</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="audio-monitor">
+            <div class="monitor-header">
+              <span>Спектр микрофона (DSP)</span>
+              <span class="hz-tag" id="dsp-status">Idle</span>
+            </div>
+            <div class="waveform-bars" id="waveform-bars"></div>
+          </div>
+        </div>
+
+        <div class="panel-card stat-card">
+          <h2 class="panel-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 3v18h18"></path>
+              <rect x="7" y="10" width="3" height="7" rx="1"></rect>
+              <rect x="12" y="6" width="3" height="11" rx="1"></rect>
+              <rect x="17" y="13" width="3" height="4" rx="1"></rect>
+            </svg>
+            Метрики урока
+          </h2>
+          <div class="stats-grid">
+            <div class="stat-item stat-words">
+              <span class="stat-value" id="stat-words">0</span>
+              <span class="stat-label">Слов</span>
+            </div>
+            <div class="stat-item stat-photos">
+              <span class="stat-value" id="stat-photos">0</span>
+              <span class="stat-label">Снимков</span>
+            </div>
+            <div class="stat-item highlight-warn">
+              <span class="stat-value" id="stat-exam-radar">0</span>
+              <span class="stat-label">Важных фраз</span>
+            </div>
+            <div class="stat-item stat-duration">
+              <span class="stat-value" id="stat-duration">00:00</span>
+              <span class="stat-label">Время</span>
+            </div>
+          </div>
+        </div>
+
+      </aside>
+
+      <section class="timeline-center view-pane active" id="pane-feed">
+        <div class="timeline-header">
+          <div class="timeline-title-wrap">
+            <h2>Лента урока</h2>
+            <span class="live-pill" id="live-indicator">ГОТОВ</span>
+          </div>
+
+          <div class="voice-search-bar">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input type="text" id="voice-search-input" placeholder="Поиск по конспекту урока..." autocomplete="off">
+            <kbd class="search-kbd" title="Ctrl+K">Ctrl+K</kbd>
+            <button class="search-clear-btn" id="search-clear-btn" type="button" title="Очистить поиск">×</button>
+          </div>
+        </div>
+
+        <div class="timeline-feed" id="timeline-feed">
+          <div class="empty-feed-placeholder empty-hero-stage" id="empty-feed">
+            <div class="hero-violet-zone">
+              <div class="hero-violet-content">
+                <span class="hero-eyebrow">Почувствуй импульс знаний · 10И</span>
+                <h3>Умный конспект в реальном времени</h3>
+                <p>Запись речи с микрофона, видеофайлы и видеоуроки по ссылке (Rutube, YouTube), формулы с доски и шпаргалка 5×5 на базе GigaChat.</p>
+                <div class="empty-actions">
+                  <button class="btn btn-hero-white" id="btn-empty-record" type="button">Начать урок</button>
+                  <button class="btn btn-hero-dark" id="btn-empty-demo" type="button">Демо-урок</button>
+                </div>
+              </div>
+              <div class="hero-hud-foot">
+                <span class="hero-hud-step"><b>01</b> SpeechKit</span>
+                <span class="hero-hud-step"><b>02</b> Доска OCR</span>
+                <span class="hero-hud-step"><b>03</b> Шпора 5×5</span>
+              </div>
+            </div>
+
+            <div class="hero-obsidian-zone">
+              <svg class="hero-contour-waves" viewBox="0 0 360 440" fill="none" aria-hidden="true">
+                <path d="M260 -20C210 60 320 120 270 210C220 300 330 360 280 460" stroke="currentColor" stroke-width="18"/>
+                <path d="M320 -20C270 60 380 120 330 210C280 300 390 360 340 460" stroke="currentColor" stroke-width="18"/>
+                <path d="M200 -20C150 60 260 120 210 210C160 300 270 360 220 460" stroke="currentColor" stroke-width="18"/>
+              </svg>
+              <svg class="hero-sparkle hero-sparkle-lg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <path d="M24 0L27.2 20.8L48 24L27.2 27.2L24 48L20.8 27.2L0 24L20.8 20.8L24 0Z" fill="currentColor"/>
+              </svg>
+              <svg class="hero-sparkle hero-sparkle-sm" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <path d="M24 0L27.2 20.8L48 24L27.2 27.2L24 48L20.8 27.2L0 24L20.8 20.8L24 0Z" fill="currentColor"/>
+              </svg>
+              <div class="hero-iridescent-glow" aria-hidden="true"></div>
+              <div class="hero-side-rail" aria-hidden="true">
+                <span class="rail-num active">01</span>
+                <span class="rail-num">02</span>
+                <span class="rail-num">03</span>
+              </div>
+              <div class="hero-corner-tab" aria-hidden="true">AI</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidebar-right view-pane" id="pane-summary">
+
+        <div class="panel-card exam-radar-box">
+          <div class="radar-head">
+            <span class="radar-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 0L14.2 9.8L24 12L14.2 14.2L12 24L9.8 14.2L0 12L9.8 9.8L12 0Z"/>
+              </svg>
+              Радар контрольной
+            </span>
+            <span class="radar-count" id="radar-count-badge">0</span>
+          </div>
+          <p class="radar-desc">Фразы учителя с акцентом («будет на контрольной», «запомните»):</p>
+          <div class="radar-list" id="radar-list">
+            <div class="radar-empty">Пока триггеров нет. Слушаем учителя...</div>
+          </div>
+        </div>
+
+        <div class="panel-card tools-tabs-box">
+
+          <div class="gigachat-slot-card" id="gigachat-slot-card">
+            <div class="gigachat-slot-header">
+              <div class="gigachat-brand">
+                <span class="giga-dot"></span>
+                <strong>GigaChat AI</strong>
+              </div>
+              <span class="slot-status-pill" id="gigachat-slot-pill">Проверка...</span>
+            </div>
+            <p class="gigachat-slot-text" id="gigachat-slot-text">
+              Подключение к локальному серверу LecMorph...
+            </p>
+
+            <div class="inline-server-notice hidden" id="gigachat-server-notice"></div>
+
+            <div class="inline-api-box hidden" id="gigachat-api-inline-box">
+              <div class="form-field">
+                <label for="inline-gigachat-auth-key">GigaChat Authorization Key (Base64):</label>
+                <div class="input-with-action">
+                  <input type="password" id="inline-gigachat-auth-key" placeholder="Вставьте Base64 ключ..." autocomplete="new-password" spellcheck="false">
+                  <button class="btn-toggle-vis" type="button" data-toggle-input="inline-gigachat-auth-key" title="Показать/скрыть" aria-label="Показать или скрыть ключ"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                </div>
+              </div>
+              <div class="inline-api-actions">
+                <button class="btn btn-primary btn-sm" type="button" id="btn-inline-gigachat-save">Сохранить ключ</button>
+                <button class="btn btn-secondary btn-sm" type="button" id="btn-inline-gigachat-guide">Инструкция</button>
+              </div>
+            </div>
+
+            <div id="gigachat-ready-controls">
+              <div class="gigachat-slot-actions">
+                <button class="btn btn-secondary btn-sm full-width" id="btn-gigachat-analyze">
+                  Обновить с ИИ
+                </button>
+              </div>
+              <div class="topic-formula-bar">
+                <input type="text" id="topic-formula-input" placeholder="Тема для формул (напр.: Термодинамика)..." autocomplete="off">
+                <button class="btn btn-secondary btn-sm" id="btn-topic-formulas" type="button">По теме</button>
+              </div>
+              <div class="inline-api-links">
+                <button type="button" class="link-inline-btn" id="btn-gigachat-change-key">Сменить API-ключ</button>
+                <button type="button" class="link-inline-btn" id="btn-gigachat-guide-link">Инструкция</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-buttons">
+            <button class="tab-btn active" data-tab="cheatsheet">Шпора 5x5</button>
+            <button class="tab-btn" data-tab="summary">Мини-конспект</button>
+          </div>
+
+          <div class="tab-content active" id="tab-cheatsheet">
+            <div class="cheatsheet-card" id="cheatsheet-content">
+              <div class="cheatsheet-header">
+                <span>ШПАРГАЛКА К УРОКУ</span>
+                <span class="format-tag">5x5 Формулы</span>
+              </div>
+              <div class="cheatsheet-body" id="cheatsheet-items">
+                <p class="cheatsheet-empty">Начните урок или запустите демо, чтобы нейросеть выделила формулы и законы.</p>
+              </div>
+            </div>
+            <div class="ai-credit-label">powered by GigaChat</div>
+            <button class="btn btn-secondary full-width mt-10" id="btn-copy-cheat" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              Скопировать шпору
+            </button>
+          </div>
+
+          <div class="tab-content" id="tab-summary">
+            <div class="summary-container" id="summary-container">
+              <div class="summary-card">
+                <div class="summary-title">Ключевая суть лекции:</div>
+                <div class="summary-body" id="summary-body">
+                  <p class="cheatsheet-empty">Идет распознавание речи. Лаконичный конспект будет сгенерирован автоматически.</p>
+                </div>
+              </div>
+            </div>
+            <div class="ai-credit-label">powered by GigaChat</div>
+            <button class="btn btn-secondary full-width mt-10" id="btn-copy-summary" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              Скопировать конспект
+            </button>
+          </div>
+
+        </div>
+
+      </aside>
+
+    </main>
+
+    <audio id="lesson-audio" preload="auto"></audio>
+
+  </div>
+
+  <div class="fab-container">
+    <button class="fab-btn" id="fab-menu-btn" title="Опции">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+        <circle cx="12" cy="5" r="2"></circle>
+        <circle cx="12" cy="12" r="2"></circle>
+        <circle cx="12" cy="19" r="2"></circle>
+      </svg>
+    </button>
+    <div class="fab-dropdown" id="fab-dropdown">
+      <div class="dropdown-header">Опции LecMorph</div>
+      <button class="dropdown-item" id="menu-api-keys" type="button">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
+        </svg>
+        Настройка API-ключей
+      </button>
+      <div class="dropdown-divider"></div>
+      <button class="dropdown-item" id="menu-privacy">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+        Политика конфиденциальности
+      </button>
+      <button class="dropdown-item" id="menu-terms">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="16" y1="13" x2="8" y2="13"></line>
+          <line x1="16" y1="17" x2="8" y2="17"></line>
+        </svg>
+        Пользовательское соглашение
+      </button>
+      <button class="dropdown-item" id="menu-export-pdf">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="6 9 6 2 18 2 18 9"></polyline>
+          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+          <rect x="6" y="14" width="12" height="8"></rect>
+        </svg>
+        Экспорт в PDF / Печать
+      </button>
+      <button class="dropdown-item" id="menu-about">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="16" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12.01" y2="8"></line>
+        </svg>
+        О проекте (10И)
+      </button>
+    </div>
+  </div>
+
+  <div class="modal-overlay hidden" id="auth-modal-overlay">
+    <div class="modal-card auth-modal-card" id="auth-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <h3 id="auth-modal-title">Аккаунт LecMorph</h3>
+        </div>
+        <button class="modal-close-btn" id="auth-close-btn" title="Закрыть">✕</button>
+      </div>
+
+      <div class="modal-body" id="auth-guest-body">
+        <p class="modal-intro">
+          Создайте локальный профиль ученика, чтобы сохранять конспекты, настройки и не нарушать закон при записи лекций.
+        </p>
+
+        <div class="auth-tabs">
+          <button class="auth-tab-btn active" type="button" data-auth-tab="register">Регистрация</button>
+          <button class="auth-tab-btn" type="button" data-auth-tab="login">Вход</button>
+        </div>
+
+        <div id="auth-pane-register">
+          <div class="form-field">
+            <label for="auth-reg-name">Имя или ник:</label>
+            <input type="text" id="auth-reg-name" placeholder="Например: Алексей" autocomplete="name">
+          </div>
+          <div class="form-field">
+            <label for="auth-reg-group">Класс / группа:</label>
+            <input type="text" id="auth-reg-group" placeholder="Например: 10И" autocomplete="off">
+          </div>
+          <div class="form-field">
+            <label for="auth-reg-email">Почта или логин:</label>
+            <input type="text" id="auth-reg-email" placeholder="alex@school.ru" autocomplete="username">
+          </div>
+          <div class="form-field">
+            <label for="auth-reg-password">Пароль (от 4 символов):</label>
+            <input type="password" id="auth-reg-password" placeholder="••••" autocomplete="new-password">
+          </div>
+          <label class="auth-checkbox-row">
+            <input type="checkbox" id="auth-accept-privacy">
+            <span>
+              Я прочитал(а) и принимаю
+              <button type="button" class="link-inline-btn" id="btn-open-privacy-from-auth">Политику конфиденциальности</button>
+            </span>
+          </label>
+          <label class="auth-checkbox-row">
+            <input type="checkbox" id="auth-accept-terms">
+            <span>
+              Я ознакомился(лась) и полностью принимаю
+              <button type="button" class="link-inline-btn" id="btn-open-terms-from-auth">Пользовательское соглашение (полный текст оферты)</button>
+            </span>
+          </label>
+        </div>
+
+        <div id="auth-pane-login" style="display: none;">
+          <div class="form-field">
+            <label for="auth-login-email">Почта или логин:</label>
+            <input type="text" id="auth-login-email" placeholder="alex@school.ru" autocomplete="username">
+          </div>
+          <div class="form-field">
+            <label for="auth-login-password">Пароль:</label>
+            <input type="password" id="auth-login-password" placeholder="••••" autocomplete="current-password">
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-body hidden" id="auth-profile-body">
+        <div class="profile-summary-box">
+          <div class="profile-avatar-badge" id="profile-avatar-letter">А</div>
+          <div class="profile-meta">
+            <div class="profile-name" id="profile-display-name">Алексей</div>
+            <div class="profile-sub" id="profile-display-sub">10И · alex@school.ru</div>
+          </div>
+        </div>
+        <p class="field-hint">
+          Профиль и история конспектов сохраняются в локальной базе данных SQLite (<code>lecmorph.db</code>) на сервере. Политика конфиденциальности и Пользовательское соглашение приняты.
+        </p>
+        <div class="profile-doc-actions">
+          <button class="btn btn-secondary full-width" type="button" id="btn-open-privacy-from-profile">
+            Открыть Политику конфиденциальности
+          </button>
+          <button class="btn btn-secondary full-width" type="button" id="btn-open-terms-from-profile">
+            Открыть Пользовательское соглашение
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-footer" id="auth-guest-footer">
+        <button class="btn btn-secondary" type="button" id="btn-auth-skip">Позже (Гость)</button>
+        <div class="footer-right-actions">
+          <button class="btn btn-primary" type="button" id="btn-auth-submit">Зарегистрироваться</button>
+        </div>
+      </div>
+
+      <div class="modal-footer hidden" id="auth-profile-footer">
+        <button class="btn btn-secondary" type="button" id="btn-auth-logout">Выйти из аккаунта</button>
+        <div class="footer-right-actions">
+          <button class="btn btn-primary" type="button" id="btn-auth-done">Готово</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay hidden" id="privacy-modal-overlay">
+    <div class="modal-card privacy-modal-card" id="privacy-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          </svg>
+          <h3>Политика конфиденциальности и правила записи</h3>
+          <span class="policy-badge-tag">ЧЕСТНЫЙ ДОГОВОР</span>
+        </div>
+        <button class="modal-close-btn" id="privacy-close-btn" title="Закрыть">✕</button>
+      </div>
+
+      <div class="modal-body privacy-body">
+        <div class="policy-intro-banner">
+          Да, это юридический документ. Нет, мы не хотим вас усыпить: здесь собраны реальные статьи законов РФ о записи лекций и честные комментарии от людей, которые всё это писали в два часа ночи.
+        </div>
+
+        <div class="policy-clause">
+          <div class="policy-clause-title">1. Кто мы и зачем объясняем очевидное</div>
+          <div class="policy-legal-box">
+            <strong>По закону:</strong> Настоящее соглашение регулирует порядок использования сервиса LecMorph (далее — «мы», «сервис», «авторы»), а вы в тексте ниже именуетесь «пользователь», «вы» или «ученик». Правила не длинные и обязательны к ознакомлению.
+          </div>
+          <div class="policy-human-box">
+            <strong>Перевод:</strong> Приходится объяснять местоимения и грамматику в соглашении — это каждый раз звучит ужасно глупо, но именно так учат на юрфаке. И пожалуйста, реально почитайте дальше: мы потратили на этот текст больше нервов, чем на верстку шапки.
+          </div>
+        </div>
+
+        <div class="policy-clause">
+          <div class="policy-clause-title">2. Почему лекции вообще защищены законом (ст. 1259, 1270, 1273 ГК РФ)</div>
+          <div class="policy-legal-box">
+            <strong>По закону:</strong> Согласно <strong>ст. 1259 ГК РФ</strong>, устная лекция преподавателя — это объект авторского права. <strong>Ст. 1273 ГК РФ</strong> разрешает свободное воспроизведение произведения без согласия автора <em>исключительно в личных целях</em>. Любое распространение, публикация или продажа без согласия автора запрещены (<strong>ст. 1270 ГК РФ</strong>).
+          </div>
+          <div class="policy-human-box">
+            <strong>Перевод:</strong> Окей, здесь начинается часть со статьями кодекса — держитесь, мы сами еле дописали. Короче: записать лекцию для себя, чтобы дома переслушать и подготовиться к контрольной — можно (спасибо ст. 1273). Сливать запись в общий чат, выкладывать в сеть или продавать конспекты — уже нарушение закона. Не надо идти по этой кривой дорожке.
+          </div>
+        </div>
+
+        <div class="policy-clause">
+          <div class="policy-clause-title">3. Голос преподавателя, фото доски и 152-ФЗ (плюс ст. 152.1 ГК РФ)</div>
+          <div class="policy-legal-box">
+            <strong>По закону:</strong> По <strong>ст. 152.1 ГК РФ</strong> и <strong>ФЗ № 152 «О персональных данных»</strong> обнародование изображения и голоса гражданина без его согласия не допускается. При фиксации материала физическим лицом исключительно для личных нужд закон о ПДн не применяется (ч. 2 ст. 1 152-ФЗ), однако внутренние правила учебного заведения могут ограничивать аудио- и видеозапись.
+          </div>
+          <div class="policy-human-box">
+            <strong>Перевод:</strong> Мы вообще не фанаты кучи правил, но если преподаватель в аудитории прямо сказал «диктофоны выключили» или это запрещено уставом школы/вуза — просто уберите телефон и не спорьте с нами. И да, не делайте из фоток доски с попавшим в кадр учителем мемы для пабликов.
+          </div>
+        </div>
+
+        <div class="policy-clause">
+          <div class="policy-clause-title">4. Ваши данные, куки и куда летит аудиопоток</div>
+          <div class="policy-legal-box">
+            <strong>По закону:</strong> Логин, имя, группа и история конспектов сохраняются в локальной базе данных SQLite (<code>lecmorph.db</code>) на вашем сервере и частично в <code>localStorage</code> браузера. Для распознавания речи аудио отправляется в <strong>Yandex SpeechKit API</strong>, а для оформления формул и конспекта текст или фото доски передаются в <strong>Сбер GigaChat API</strong>.
+          </div>
+          <div class="policy-human-box">
+            <strong>Перевод:</strong> У нас нет собственной внешней облачной базы, и мы не торгуем вашей биометрией. Всё лежит локально у вас (в браузере и в файле <code>lecmorph.db</code>), кроме отправки голоса на расшифровку и текста в нейросеть — иначе откуда бы взялись формулы, магией?
+          </div>
+        </div>
+
+        <div class="policy-clause">
+          <div class="policy-clause-title">5. «Форс-мажор» и косяки распознавания</div>
+          <div class="policy-legal-box">
+            <strong>По закону:</strong> Сервис предоставляется «как есть» (AS IS). Авторы освобождаются от ответственности за сбои сети, ошибки автоматической транскрипции и обстоятельства непреодолимой силы (форс-мажор).
+          </div>
+          <div class="policy-human-box">
+            <strong>Перевод:</strong> «Форс-мажор» — это умное слово, которое юристы вставляют, чтобы ни за что не отвечать. Честно говоря, можно было назвать это хоть «вторжением гусей», но суть одна: если SpeechKit вместо «ро жэ аш» услышит «рожаешь», а GigaChat в 3 часа ночи выдумает свою физику — перепроверьте формулы глазами до контрольной.
+          </div>
+        </div>
+
+        <div class="policy-clause">
+          <div class="policy-clause-title">6. Заключение (вы правда досюда дочитали?)</div>
+          <div class="policy-legal-box">
+            <strong>По закону:</strong> Нажимая кнопку принятия условий, вы подтверждаете соблюдение ст. 1273 и 152.1 ГК РФ и использование сервиса исключительно для личного обучения.
+          </div>
+          <div class="policy-human-box">
+            <strong>Перевод:</strong> Если вы честно дочитали до этого абзаца — огромное уважение от всей команды LecMorph (и особенно от нашего уставшего внутреннего юриста, который уже ушёл пить чай). Жмите кнопку и вперёд!
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" id="btn-privacy-close">Закрыть</button>
+        <div class="footer-right-actions">
+          <button class="btn btn-primary" type="button" id="btn-privacy-accept">Понял, принимаю правила</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay hidden" id="terms-modal-overlay">
+    <div class="modal-card terms-modal-card" id="terms-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+          <h3>Пользовательское соглашение (Публичная оферта)</h3>
+          <span class="terms-badge-tag">РЕД. 1.0 · ГК РФ</span>
+        </div>
+        <button class="modal-close-btn" id="terms-close-btn" title="Закрыть">✕</button>
+      </div>
+
+      <div class="modal-body terms-body">
+        <p class="terms-preamble">
+          Настоящий документ представляет собой официальное предложение (публичную оферту в соответствии со ст. 435 и ч. 2 ст. 437 Гражданского кодекса Российской Федерации) разработчиков программного комплекса «LecMorph» (далее — «Правообладатель», «Администрация»), адресованное любому дееспособному физическому лицу, а также несовершеннолетнему лицу, действующему в пределах правоспособности, установленной ст. 26 и ст. 28 ГК РФ, либо с согласия его законных представителей (далее — «Пользователь»), заключить Пользовательское соглашение на изложенных ниже условиях. Полным и безоговорочным акцептом настоящей оферты (ст. 438 ГК РФ) является проставление отметки в поле согласия при регистрации, нажатие кнопки принятия условий либо фактическое начало использования любой из функций Сервиса.
+        </p>
+
+        <div class="terms-section">
+          <h4>1. Термины и определения</h4>
+          <p><strong>1.1. Сервис «LecMorph» (Сервис)</strong> — совокупность программ для ЭВМ, клиентского веб-интерфейса (HTML/CSS/JS), локального прокси-сервера, алгоритмов предварительной обработки аудиосигнала и модулей интеграции с внешними API, предназначенная для записи, транскрибации, математико-символьной нормализации и структурирования учебных материалов.</p>
+          <p><strong>1.2. Правообладатель</strong> — коллектив авторов-разработчиков программного комплекса «LecMorph» (учебная проектная команда 10И класса).</p>
+          <p><strong>1.3. Пользователь</strong> — физическое лицо, использующее Сервис в собственных личных некоммерческих образовательных целях, прошедшее процедуру локальной регистрации или использующее Сервис в гостевом режиме.</p>
+          <p><strong>1.4. Исходный учебный материал (Лекция)</strong> — устное или письменное выступление преподавателя, докладчика, учителя, материалы на классной или интерактивной доске, презентации и иные объекты, фиксируемые Пользователем в ходе образовательного процесса.</p>
+          <p><strong>1.5. Производный конспект</strong> — текстовые фрагменты, распознанные и формализованные формулы, шпаргалки формата «5x5», сводки («Мини-конспект»), списки акцентов («Радар контрольной») и иные результаты работы Сервиса.</p>
+          <p><strong>1.6. Внешние API-провайдеры</strong> — сторонние облачные вычислительные сервисы, включая, но не ограничиваясь: Yandex Cloud (Yandex SpeechKit API), ПАО Сбербанк / ООО «СалютДевайсы» (GigaChat API), сети доставки статических ресурсов (CDN jsDelivr / KaTeX, Google Fonts).</p>
+          <p><strong>1.7. Локальное хранилище устройства</strong> — область энергонезависимой памяти веб-браузера Пользователя (Web Storage API / <code>localStorage</code>), используемая для автономного сохранения учётных данных и пользовательских настроек.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>2. Предмет соглашения и объём предоставляемой лицензии</h4>
+          <p><strong>2.1.</strong> Правообладатель безвозмездно предоставляет Пользователю право использования Сервиса на условиях простой (неисключительной), отзывной, непередаваемой лицензии (ст. 1235, 1286 ГК РФ) исключительно по прямому функциональному назначению на территории всего мира в течение срока действия настоящего Соглашения.</p>
+          <p><strong>2.2.</strong> Исключительные права на программный код, дизайн интерфейса, графические элементы, структуру баз данных локальных пресетов и сопутствующую документацию Сервиса принадлежат Правообладателю и охраняются законодательством Российской Федерации об интеллектуальной собственности и международными договорами.</p>
+          <p><strong>2.3.</strong> Настоящее Соглашение не предусматривает отчуждения исключительных прав, предоставления права сублицензирования, коммерческого проката, перепродажи доступа или распространения модифицированных копий Сервиса без предварительного письменного согласия Правообладателя.</p>
+          <p><strong>2.4.</strong> Правообладатель вправе в любое время без предварительного уведомления обновлять, изменять, ограничивать или прекращать работу отдельных модулей Сервиса, а также изменять перечень поддерживаемых моделей распознавания и суммаризации.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>3. Регистрация, учётная запись и локальное хранение</h4>
+          <p><strong>3.1.</strong> Регистрация Пользователя носит локальный характер: имя, учебная группа/класс, логин, солёный хэш пароля, отметка о принятии оферты и история сохранённых уроков сохраняются в локальной базе данных SQLite (<code>lecmorph.db</code>) на сервере, а токен сессии — в <code>localStorage</code> браузера.</p>
+          <p><strong>3.2.</strong> Пользователь самостоятельно несёт полную ответственность за сохранность своего устройства и конфиденциальность пароля, а также за все действия, совершённые под его локальным профилем.</p>
+          <p><strong>3.3.</strong> Правообладатель не осуществляет восстановление забытых паролей или утраченных локальных конспектов в случае очистки кэша/хранилища браузера, переустановки ОС или смены устройства Пользователя.</p>
+          <p><strong>3.4.</strong> Ввод заведомо недостоверных сведений при регистрации не освобождает Пользователя от обязанности соблюдать положения настоящего Соглашения при фактическом использовании Сервиса.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>4. Интеллектуальная собственность на лекции и соблюдение части 4 ГК РФ</h4>
+          <p><strong>4.1.</strong> Пользователь настоящим уведомляется и безоговорочно признаёт, что устная лекция, авторский курс, методические пояснения, задачи, схемы и графические материалы на доске являются результатами интеллектуальной деятельности (объектами авторских прав) согласно ст. 1225, 1255 и 1259 ГК РФ, исключительные и личные неимущественные права на которые принадлежат соответствующему автору (преподавателю) либо образовательной организации.</p>
+          <p><strong>4.2.</strong> Осуществление аудиозаписи, фотофиксации доски и последующее формирование Производного конспекта с помощью Сервиса допускается Пользователем <strong>строго в личных целях</strong> без извлечения прибыли и без публичного распространения в порядке, предусмотренном ст. 1273 ГК РФ («Свободное воспроизведение произведения в личных целях»), а также с учётом ограничений ст. 1274 ГК РФ при цитировании с обязательным указанием имени автора и источника заимствования.</p>
+          <p><strong>4.3. Пользователю категорически запрещается</strong> без прямого предварительного письменного согласия правообладателя (автора лекции и/или учебного заведения) осуществлять любое из следующих действий (ст. 1270 ГК РФ):</p>
+          <p>а) распространять исходные аудиозаписи, фотографии доски или Производные конспекты путём продажи, безвозмездной передачи неограниченному кругу лиц, публикации в мессенджерах, социальных сетях, на видеохостингах, файлообменниках и форумах;</p>
+          <p>б) доводить записи лекций до всеобщего сведения таким образом, что любое лицо может получить доступ к произведению из любого места и в любое время;</p>
+          <p>в) использовать зафиксированные материалы в коммерческих проектах, репетиторских базах, платных Telegram-каналах, курсах или для обучения сторонних коммерческих моделей машинного обучения;</p>
+          <p>г) удалять, искажать или скрывать указания об авторстве лектора, присваивать авторство на исходный учебный материал (плагиат).</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>5. Охрана голоса, изображения гражданина и персональных данных (ст. 152.1 ГК РФ, № 152-ФЗ)</h4>
+          <p><strong>5.1.</strong> Пользователь обязуется уважать нематериальные блага преподавателей, обучающихся и иных лиц, находящихся в аудитории (ст. 150 ГК РФ), и соблюдать требования ст. 152.1 ГК РФ об охране изображения гражданина и недопустимости несанкционированного обнародования записей голоса, позволяющих идентифицировать конкретное физическое лицо.</p>
+          <p><strong>5.2.</strong> В соответствии с ч. 2 ст. 1 Федерального закона от 27.07.2006 № 152-ФЗ «О персональных данных», его действие не распространяется на отношения, возникающие при обработке персональных данных физическими лицами исключительно для личных и семейных нужд, если при этом не нарушаются права субъектов персональных данных. При выходе за пределы личных нужд Пользователь приобретает статус самостоятельного оператора персональных данных и несёт всю полноту административной, гражданско-правовой и иной предусмотренной законом ответственности.</p>
+          <p><strong>5.3.</strong> При осуществлении фотофиксации доски Пользователь обязан предпринимать разумные меры для исключения попадания в кадр лиц обучающихся и преподавателей, а при случайном попадании — не передавать такие изображения третьим лицам и в публичный доступ.</p>
+          <p><strong>5.4.</strong> Правообладатель не собирает, не хранит на собственных серверах и не обрабатывает биометрические персональные данные субъектов, зафиксированных Пользователем.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>6. Внутренний распорядок образовательных организаций (ФЗ № 273-ФЗ)</h4>
+          <p><strong>6.1.</strong> Пользователь признаёт, что право на воспроизведение в личных целях (ст. 1273 ГК РФ) не отменяет обязательности соблюдения устава, правил внутреннего учебного распорядка, положений о пропускном и объектовом режиме, кодекса академической этики и локальных нормативных актов образовательной организации, принятых в соответствии с Федеральным законом от 29.12.2012 № 273-ФЗ «Об образовании в Российской Федерации».</p>
+          <p><strong>6.2.</strong> Если правилами учебного заведения или прямым устным/письменным требованием преподавателя (администрации) аудиозапись и/или фотосъёмка на занятии запрещены или ограничены, Пользователь обязан незамедлительно прекратить фиксацию.</p>
+          <p><strong>6.3.</strong> Запрещается использование Сервиса и сформированных им шпаргалок, конспектов и алгоритмов во время проведения контрольных мероприятий, зачётов, экзаменов, олимпиад, ГИА (ОГЭ, ЕГЭ) и иных форм промежуточной или итоговой аттестации, если использование вспомогательных электронных средств прямо запрещено регламентом соответствующего испытания.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>7. Технические ограничения и запрещённое использование Сервиса</h4>
+          <p><strong>7.1. Пользователь обязуется не совершать следующих действий:</strong></p>
+          <p>а) предпринимать попытки несанкционированного доступа к серверным компонентам, прокси-маршрутам, ключам авторизации или квотам иных лиц;</p>
+          <p>б) осуществлять автоматизированную массовую отправку запросов (спам, флуд, DDoS-атаки, парсинг, скрапинг), способную вызвать исчерпание лимитов (HTTP 429) или деградацию работы API;</p>
+          <p>в) загружать в Сервис вредоносные файлы, исполняемые скрипты под видом медиафайлов или материалы, содержащие запрещённую законодательством РФ информацию;</p>
+          <p>г) модифицировать код Сервиса с целью удаления уведомлений об авторском праве или обхода технических ограничений безопасности.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>8. Интеграция со сторонними сервисами и передача данных внешним API</h4>
+          <p><strong>8.1.</strong> Функционал распознавания речи реализуется посредством передачи подготовленного аудиопотока в формате LPCM 16 кГц на серверы <strong>Yandex Cloud (Yandex SpeechKit API)</strong> через локальный прокси-маршрут. Функционал семантического анализа, преобразования формул в LaTeX, оптического распознавания снимков доски и составления конспектов реализуется посредством взаимодействия с <strong>Сбер GigaChat API</strong>.</p>
+          <p><strong>8.2.</strong> Использование указанных внешних API регулируется самостоятельными пользовательскими соглашениями, офертами и политиками конфиденциальности ООО «Яндекс.Облако» и ПАО Сбербанк (включая правила тарифа Freemium / Scope <code>GIGACHAT_API_PERS</code>).</p>
+          <p><strong>8.3.</strong> Правообладатель не контролирует работу внешних API-провайдеров и не несёт ответственности за временную недоступность их серверов, изменение лимитов токенов, отзыв грантов, задержки ответов или изменения форматов протоколов.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>9. Особенности работы нейросетевых алгоритмов и математических формул</h4>
+          <p><strong>9.1.</strong> Распознавание устной речи и последующее преобразование диктовки в математические, физические и химические формулы (формата KaTeX/LaTeX) носит вероятностный характер и зависит от акустических условий, дикции лектора, качества микрофона и контекстной неоднозначности.</p>
+          <p><strong>9.2.</strong> Нейросетевые модели могут допускать смысловые, числовые, терминологические и символические искажения (в том числе замену коэффициентов, знаков, степеней, индексов и граничных условий — так называемые «галлюцинации ИИ»).</p>
+          <p><strong>9.3.</strong> Производный конспект и шпаргалка «5x5» носят исключительно вспомогательный, справочно-информационный характер и не заменяют официальные учебники, методические пособия и первоисточники. Пользователь обязан самостоятельно проверять все сгенерированные формулы, определения и выводы перед их использованием в учебной или научной деятельности.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>10. Отказ от гарантий (принцип «КАК ЕСТЬ» / «AS IS»)</h4>
+          <p><strong>10.1.</strong> Сервис предоставляется на условиях «КАК ЕСТЬ» («AS IS») и «ПО МЕРЕ ДОСТУПНОСТИ» («AS AVAILABLE») без каких-либо прямых или подразумеваемых гарантий, включая гарантии пригодности для конкретной цели, безошибочной и бесперебойной работы, точности транскрипции или достижения Пользователем желаемых образовательных результатов.</p>
+          <p><strong>10.2.</strong> Правообладатель не гарантирует совместимость Сервиса со всеми моделями мобильных устройств, браузерами (включая ограничения доступа к <code>navigator.mediaDevices.getUserMedia</code> по небезопасному протоколу), микрофонами и операционными системами.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>11. Ограничение ответственности и форс-мажор (ст. 15, 401 ГК РФ)</h4>
+          <p><strong>11.1.</strong> В максимальной степени, допускаемой применимым законодательством Российской Федерации, Правообладатель ни при каких обстоятельствах не несёт ответственности перед Пользователем или любыми третьими лицами за любые прямые, косвенные, случайные, штрафные или последующие убытки, включая упущенную выгоду, потерю данных, снижение академической успеваемости, недопуск к аттестации, отчисление или дисциплинарные взыскания.</p>
+          <p><strong>11.2.</strong> Поскольку Сервис предоставляется Пользователю на безвозмездной основе, к отношениям сторон не применяются положения законодательства о защите прав потребителей в части возмездного оказания услуг, а совокупная ответственность Правообладателя по любым возможным требованиям ограничивается нулевой суммой (0 рублей 00 копеек), за исключением случаев, когда ограничение ответственности прямо запрещено императивными нормами закона.</p>
+          <p><strong>11.3.</strong> Стороны освобождаются от ответственности за неисполнение обязательств вследствие обстоятельств непреодолимой силы (форс-мажора в смысле п. 3 ст. 401 ГК РФ), к которым, помимо стихийных бедствий и актов государственных органов, относятся аварийные отключения электропитания, сбои магистральных каналов связи, блокировки, неисправности CDN и сбои сторонних облачных платформ.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>12. Возмещение имущественных потерь (ст. 406.1 ГК РФ)</h4>
+          <p><strong>12.1.</strong> В случае предъявления к Правообладателю претензий, исков или требований со стороны преподавателей, авторов лекций, образовательных организаций, государственных органов или иных третьих лиц в связи с нарушением Пользователем условий разделов 4, 5, 6 или 7 настоящего Соглашения, Пользователь обязуется самостоятельно и за свой счёт урегулировать такие требования и возместить Правообладателю все документально подтверждённые имущественные потери (ст. 406.1 ГК РФ), включая судебные расходы и суммы присуждённых компенсаций.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>13. Срок действия, прекращение доступа и изменение оферты</h4>
+          <p><strong>13.1.</strong> Настоящее Соглашение вступает в силу с момента его акцепта Пользователем и действует бессрочно до момента удаления Пользователем своей локальной учётной записи и прекращения использования Сервиса либо отзыва лицензии Правообладателем.</p>
+          <p><strong>13.2.</strong> Правообладатель оставляет за собой право вносить изменения в текст Соглашения в одностороннем порядке путём публикации новой редакции в интерфейсе Сервиса. Продолжение использования Сервиса после обновления редакции означает согласие Пользователя с изменёнными условиями.</p>
+        </div>
+
+        <div class="terms-section">
+          <h4>14. Применимое право, разрешение споров и заключительные положения</h4>
+          <p><strong>14.1.</strong> К настоящему Соглашению и всем вытекающим из него отношениям подлежит применению материальное и процессуальное право Российской Федерации без учёта коллизионных норм.</p>
+          <p><strong>14.2.</strong> Все споры и разногласия подлежат обязательному досудебному урегулированию путём направления письменной мотивированной претензии. Срок рассмотрения претензии составляет 30 (тридцать) календарных дней с даты её получения. При недостижении согласия спор передаётся на рассмотрение компетентного суда в соответствии с правилами подсудности, установленными законодательством Российской Федерации.</p>
+          <p><strong>14.3.</strong> Принцип делимости: если какое-либо положение настоящего Соглашения будет признано судом недействительным или не имеющим юридической силы, это не влечёт недействительности остальных положений Соглашения, которые продолжают действовать в полном объёме.</p>
+          <p><strong>14.4.</strong> Настоящее Соглашение составлено на русском языке. Акцепт Пользовательского соглашения подтверждает, что Пользователь ознакомился со всеми пунктами разделов 1–14 в полном объёме, понял их значение и принимает условия добровольно и без принуждения.</p>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" id="btn-terms-close">Закрыть</button>
+        <div class="footer-right-actions">
+          <button class="btn btn-primary" type="button" id="btn-terms-accept">Принять Пользовательское соглашение</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay hidden" id="api-keys-modal-overlay">
+    <div class="modal-card" id="api-keys-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
+          </svg>
+          <h3>Настройка API-ключей</h3>
+        </div>
+        <button class="modal-close-btn" id="api-keys-close-btn" type="button" title="Закрыть">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <p class="modal-intro">
+          Ваши API-ключи Yandex SpeechKit и Сбер GigaChat сохраняются в базе данных (<code>lecmorph.db</code>) с привязкой к вашему аккаунту и никогда не возвращаются в браузер в открытом виде.
+        </p>
+
+        <div class="settings-group" id="settings-group-yandex">
+          <div class="settings-group-header">
+            <div class="group-title-box">
+              <span class="group-badge yandex">Yandex</span>
+              <h4>Yandex SpeechKit (Речь)</h4>
+            </div>
+            <span class="key-status-indicator" id="key-status-yandex">Проверка...</span>
+          </div>
+          <p class="field-hint" id="hint-yandex-key">Оставьте поле ключа пустым, чтобы сохранить уже записанный в БД ключ без изменений.</p>
+          <div class="form-field">
+            <label for="custom-yandex-api-key">Yandex API Key (секретный ключ AQVN..., без слова Api-Key):</label>
+            <div class="input-with-action">
+              <input type="password" id="custom-yandex-api-key" placeholder="AQVN..." autocomplete="new-password" spellcheck="false">
+              <button class="btn-toggle-vis" type="button" data-toggle-input="custom-yandex-api-key" title="Показать/скрыть" aria-label="Показать или скрыть ключ"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="custom-yandex-folder-id">Yandex Folder ID (необязательно для сервисного аккаунта):</label>
+            <input type="text" id="custom-yandex-folder-id" placeholder="b1g..." autocomplete="off" spellcheck="false">
+          </div>
+          <details class="api-guide-details" id="guide-details-yandex">
+            <summary>Инструкция: как получить API-ключ Yandex SpeechKit</summary>
+            <ol>
+              <li>Откройте <a href="https://console.yandex.cloud/" target="_blank" rel="noopener noreferrer">Yandex Cloud Console</a> и войдите через Яндекс ID. Активируйте платёжный аккаунт или стартовый грант (без активного биллинга SpeechKit вернёт ошибку <code>403</code>).</li>
+              <li>Выберите или создайте каталог (при желании скопируйте его <strong>Folder ID</strong> вида <code>b1g...</code> на странице каталога).</li>
+              <li>В меню каталога перейдите в <strong>Сервисные аккаунты</strong> → создайте аккаунт и назначьте роль <code>ai.speechkit-stt.user</code>.</li>
+              <li>Откройте сервисный аккаунт → нажмите <strong>Создать новый ключ → Создать API-ключ</strong> (если запрашивается область действия, укажите <code>yc.ai.speechkitStt.execute</code> или полный доступ).</li>
+              <li>Скопируйте <strong>Секретный ключ</strong> (<code>AQVN...</code> — именно секрет, а не ID ключа <code>aje...</code>; он показывается только один раз!) и вставьте в поле выше без префикса <code>Api-Key</code>.</li>
+            </ol>
+          </details>
+        </div>
+
+        <div class="settings-group" id="settings-group-gigachat">
+          <div class="settings-group-header">
+            <div class="group-title-box">
+              <span class="group-badge sber">Sber</span>
+              <h4>GigaChat AI (Формулы, OCR и Шпора)</h4>
+            </div>
+            <span class="key-status-indicator" id="key-status-gigachat">Проверка...</span>
+          </div>
+          <p class="field-hint" id="hint-gigachat-key">Оставьте поле ключа пустым, чтобы сохранить уже записанный в БД ключ. Authorization Key (Base64) из кабинета Сбер GigaChat.</p>
+          <div class="form-field">
+            <label for="custom-gigachat-auth-key">GigaChat Authorization Key (Base64, без слова Basic):</label>
+            <div class="input-with-action">
+              <input type="password" id="custom-gigachat-auth-key" placeholder="Base64 ключ..." autocomplete="new-password" spellcheck="false">
+              <button class="btn-toggle-vis" type="button" data-toggle-input="custom-gigachat-auth-key" title="Показать/скрыть" aria-label="Показать или скрыть ключ"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="custom-gigachat-scope">GigaChat Scope:</label>
+            <select id="custom-gigachat-scope">
+              <option value="">По умолчанию (сервер / GIGACHAT_API_PERS)</option>
+              <option value="GIGACHAT_API_PERS">GIGACHAT_API_PERS (Физлица)</option>
+              <option value="GIGACHAT_API_B2B">GIGACHAT_API_B2B (Бизнес)</option>
+              <option value="GIGACHAT_API_CORP">GIGACHAT_API_CORP (Корпоративный)</option>
+            </select>
+          </div>
+          <details class="api-guide-details" id="guide-details-gigachat">
+            <summary>Инструкция: как получить ключ Сбер GigaChat API</summary>
+            <ol>
+              <li>Перейдите в <a href="https://developers.sber.ru/studio/" target="_blank" rel="noopener noreferrer">GigaChat Studio (developers.sber.ru)</a> и войдите по Сбер ID.</li>
+              <li>Нажмите <strong>Создать проект</strong> и выберите <strong>GigaChat API</strong> (для личных и учебных проектов подходит бесплатный пакет <code>GIGACHAT_API_PERS</code>).</li>
+              <li>Откройте раздел <strong>Настройки API</strong> и нажмите <strong>Получить ключ</strong>.</li>
+              <li>Скопируйте готовый <strong>Authorization Key</strong> (длинная строка Base64 — именно её, а не <code>Client ID</code> или <code>Client Secret</code>; ключ показывается только один раз!).</li>
+              <li>Вставьте ключ в поле выше без префикса <code>Basic</code> и оставьте Scope <code>GIGACHAT_API_PERS</code>.</li>
+            </ol>
+          </details>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" id="btn-api-keys-clear">Сбросить</button>
+        <div class="footer-right-actions">
+          <button class="btn btn-secondary" type="button" id="btn-api-keys-verify">Проверить</button>
+          <button class="btn btn-secondary" type="button" id="btn-api-keys-cancel">Отмена</button>
+          <button class="btn btn-primary" type="button" id="btn-api-keys-save">Сохранить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=20261227d"></script>
+</body>
+</html>

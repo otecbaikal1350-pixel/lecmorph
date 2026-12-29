@@ -1,0 +1,29 @@
+# Локальные секреты и API-ключи
+api_keys.txt
+.env
+.env.*
+
+# Локальная база данных пользователей и конспектов
+lecmorph.db
+lecmorph.db-shm
+lecmorph.db-wal
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Архивы, внутренние заметки и школьные отчёты (не код)
+*.zip
+*.docx
+памятка для джемини.txt
+.directory
+
+# Служебные файлы ОС
+Thumbs.db
+desktop.ini
+.DS_Store
