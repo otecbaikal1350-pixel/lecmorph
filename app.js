@@ -2695,9 +2695,7 @@ document.addEventListener('DOMContentLoaded', () => {
   menuAbout.addEventListener('click', () => {
     fabDropdown.classList.remove('show');
     alert(
-      'LecMorph (v1.0 Ready)\n' +
-      'Проект команды 10И класса\n' +
-      'Авторы: Алексей, Даниил, Захар (10И класс)\n\n' +
+      'LecMorph (v1.0 Ready)\n\n' +
       'Возможности:\n' +
       '• Распознавание речи через Yandex SpeechKit API\n' +
       '• Привязка фото доски по времени лекции\n' +
