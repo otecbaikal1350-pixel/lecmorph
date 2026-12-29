@@ -1,4 +1,5 @@
 import array
+import ast
 import base64
 import binascii
 import hashlib
@@ -6,6 +7,7 @@ import http.client
 import importlib.util
 import ipaddress
 import json
+import math
 import mimetypes
 import os
 import re
@@ -98,9 +100,23 @@ _PLACEHOLDER_PREFIXES = (
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/config.js": ("config.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/eval.js": ("eval.js", "application/javascript; charset=utf-8"),
+    "/formula_lab.js": ("formula_lab.js", "application/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/logo.jpg": ("logo.jpg", "image/jpeg"),
 }
+
+_API_RATE_LIMIT_LOCK = threading.Lock()
+_API_RATE_LIMIT_BUCKETS = {}
+_API_RATE_LIMIT_WINDOW_SEC = 60.0
+_API_RATE_LIMIT_MAX_REQ = 300
+_ALLOWED_UPLOAD_EXTS = {
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v",
+    ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus",
+}
+MAX_ACTIVE_VIDEO_JOBS = 2
 
 
 def _utc_now_iso() -> str:
@@ -641,6 +657,196 @@ def _normalize_math_text(text: str) -> str:
     s = re.sub(r"\$([^$\n]+?)\$", lambda m: f"${_normalize_latex(m.group(1))}$", s)
     return s
 
+_CALC_ALLOWED_FUNCS = {
+    "sqrt": math.sqrt,
+    "abs": abs,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "sind": lambda x: math.sin(math.radians(x)),
+    "cosd": lambda x: math.cos(math.radians(x)),
+    "tand": lambda x: math.tan(math.radians(x)),
+    "asin": math.asin,
+    "acos": math.acos,
+    "atan": math.atan,
+    "ln": math.log,
+    "log": math.log,
+    "log10": math.log10,
+    "exp": math.exp,
+    "pow": math.pow,
+    "min": min,
+    "max": max,
+}
+_CALC_CONSTS = {"pi": math.pi, "e": math.e}
+_CALC_ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _safe_eval_calc_expr(expr: str, env: dict):
+    if not isinstance(expr, str):
+        return None
+    py_expr = expr.strip().replace("^", "**")
+    if not py_expr or len(py_expr) > 220:
+        return None
+    try:
+        tree = ast.parse(py_expr, mode="eval")
+    except SyntaxError:
+        return None
+
+    def _eval(node, depth=0):
+        if depth > 40:
+            raise ValueError("too deep")
+        if isinstance(node, ast.Expression):
+            return _eval(node.body, depth + 1)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            if node.id in env:
+                return float(env[node.id])
+            if node.id in _CALC_CONSTS:
+                return float(_CALC_CONSTS[node.id])
+            raise ValueError(f"unknown var {node.id}")
+        if isinstance(node, ast.UnaryOp):
+            v = _eval(node.operand, depth + 1)
+            if isinstance(node.op, ast.UAdd):
+                return +v
+            if isinstance(node.op, ast.USub):
+                return -v
+            raise ValueError("bad unary")
+        if isinstance(node, ast.BinOp):
+            l = _eval(node.left, depth + 1)
+            r = _eval(node.right, depth + 1)
+            if isinstance(node.op, ast.Add):
+                return l + r
+            if isinstance(node.op, ast.Sub):
+                return l - r
+            if isinstance(node.op, ast.Mult):
+                return l * r
+            if isinstance(node.op, ast.Div):
+                return l / r
+            if isinstance(node.op, ast.Pow):
+                if abs(r) > 200:
+                    raise ValueError("exp too large")
+                return l ** r
+            raise ValueError("bad binop")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn = _CALC_ALLOWED_FUNCS.get(node.func.id)
+            if fn is None or node.keywords:
+                raise ValueError("bad func")
+            args = [_eval(a, depth + 1) for a in node.args]
+            return float(fn(*args))
+        raise ValueError("disallowed node")
+
+    try:
+        val = _eval(tree)
+        if isinstance(val, (int, float)) and math.isfinite(val):
+            return float(val)
+    except Exception:
+        return None
+    return None
+
+
+def _normalize_calc_spec(raw_calc):
+    if not isinstance(raw_calc, dict):
+        return None
+    expr = str(raw_calc.get("expr") or "").strip()
+    if not expr:
+        return None
+    if "=" in expr:
+        expr = expr.split("=", 1)[1].strip()
+    expr = (
+        expr.replace("×", "*")
+        .replace("·", "*")
+        .replace("−", "-")
+        .replace("–", "-")
+        .replace("**", "^")
+    )
+    expr = re.sub(r"\s+", " ", expr).strip()
+    if not expr or len(expr) > 200:
+        return None
+
+    raw_vars = raw_calc.get("vars")
+    if not isinstance(raw_vars, list) or not raw_vars:
+        return None
+
+    clean_vars = []
+    seen_ids = set()
+    env = {}
+    for v in raw_vars[:8]:
+        if not isinstance(v, dict):
+            continue
+        vid = str(v.get("id") or "").strip()
+        if not _CALC_ID_RE.match(vid) or vid in seen_ids or vid in _CALC_ALLOWED_FUNCS or vid in _CALC_CONSTS:
+            continue
+        try:
+            dval = float(v.get("default", 1))
+        except (TypeError, ValueError):
+            dval = 1.0
+        if not math.isfinite(dval):
+            dval = 1.0
+        try:
+            vmin = float(v.get("min", 0 if dval >= 0 else dval * 2))
+        except (TypeError, ValueError):
+            vmin = 0.0 if dval >= 0 else dval * 2
+        try:
+            vmax = float(v.get("max", max(dval * 4, 10.0) if dval >= 0 else max(abs(dval) * 2, 10.0)))
+        except (TypeError, ValueError):
+            vmax = max(abs(dval) * 4, 10.0)
+        if not math.isfinite(vmin) or not math.isfinite(vmax) or vmin > vmax:
+            span = max(abs(dval) * 2, 10.0)
+            vmin = 0.0 if dval >= 0 else dval - span
+            vmax = dval + span
+        if dval < vmin:
+            vmin = dval
+        if dval > vmax:
+            vmax = dval
+        try:
+            step = float(v.get("step", 0))
+        except (TypeError, ValueError):
+            step = 0.0
+        span = vmax - vmin
+        if span <= 0:
+            step = 1.0
+        elif not math.isfinite(step) or step <= 0 or step > span:
+            step = span / 100.0
+
+        seen_ids.add(vid)
+        env[vid] = dval
+        clean_vars.append(
+            {
+                "id": vid,
+                "symbol": _normalize_latex(str(v.get("symbol") or vid)) or vid,
+                "name": str(v.get("name") or vid).strip()[:64],
+                "unit": str(v.get("unit") or "").strip()[:24],
+                "default": dval,
+                "min": vmin,
+                "max": vmax,
+                "step": step,
+            }
+        )
+
+    if not clean_vars:
+        return None
+    if _safe_eval_calc_expr(expr, env) is None:
+        return None
+
+    plot_var = str(raw_calc.get("plot_var") or "").strip()
+    if plot_var not in seen_ids:
+        plot_var = clean_vars[-1]["id"]
+
+    target = _normalize_latex(str(raw_calc.get("target") or "y")) or "y"
+    target_name = str(raw_calc.get("target_name") or "").strip()[:80]
+    target_unit = str(raw_calc.get("target_unit") or "").strip()[:24]
+
+    return {
+        "target": target,
+        "target_name": target_name,
+        "target_unit": target_unit,
+        "expr": expr,
+        "vars": clean_vars,
+        "plot_var": plot_var,
+    }
+
+
 def _normalize_formulas_list(formulas) -> list:
     if not isinstance(formulas, list):
         return []
@@ -651,9 +857,41 @@ def _normalize_formulas_list(formulas) -> list:
         title = str(item.get("title") or "").strip()
         latex = _normalize_latex(item.get("latex") or "")
         note = _normalize_math_text(item.get("note") or "").strip()
+        calc = _normalize_calc_spec(item.get("calc"))
         if title or latex:
-            out.append({"title": title, "latex": latex, "note": note})
+            entry = {"title": title, "latex": latex, "note": note}
+            if calc is not None:
+                entry["calc"] = calc
+            out.append(entry)
     return out
+
+
+CALC_SPEC_PROMPT_RULES = (
+    "ДЛЯ КАЖДОЙ ВЫЧИСЛИМОЙ ФОРМУЛЫ в массиве formulas / cheatsheet ОБЯЗАТЕЛЬНО добавляй объект `calc`, "
+    "чтобы пользователь мог кликнуть на формулу и посчитать её с ползунками и графиком прямо в конспекте!\n"
+    "Строгий формат `calc`:\n"
+    '  "calc": {\n'
+    '    "target": "p",\n'
+    '    "target_name": "Гидростатическое давление",\n'
+    '    "target_unit": "Па",\n'
+    '    "expr": "rho * g * h",\n'
+    '    "vars": [\n'
+    '      {"id": "rho", "symbol": "\\\\rho", "name": "Плотность жидкости", "unit": "кг/м³", "default": 1000, "min": 100, "max": 14000, "step": 50},\n'
+    '      {"id": "g", "symbol": "g", "name": "Ускорение свободного падения", "unit": "м/с²", "default": 9.81, "min": 1, "max": 25, "step": 0.01},\n'
+    '      {"id": "h", "symbol": "h", "name": "Глубина", "unit": "м", "default": 5, "min": 0.1, "max": 50, "step": 0.1}\n'
+    "    ],\n"
+    '    "plot_var": "h"\n'
+    "  }\n"
+    "ЖЁСТКИЕ ПРАВИЛА ДЛЯ `calc` (нарушение сломает калькулятор):\n"
+    "a) `expr` — ТОЛЬКО правая часть выражения (БЕЗ знака `=`!). Пример: для `I = U / R` пиши `\"expr\": \"U / R\"`, для `pV = \\nu R T` вырази одну величину: `\"target\": \"p\"`, `\"expr\": \"nu * R * T / V\"`.\n"
+    "b) В `expr` и `vars[*].id` используй ТОЛЬКО латиницу/цифры/подчёркивание (`rho`, `mu`, `alpha`, `v0`, `dT`, `q1`, `A_pol`). НИКАКОЙ кириллицы и бэкслэшей в `expr` и `id`! Красивый символ для экрана пиши в `symbol` (LaTeX без `$`, например `\"\\\\rho\"`, `\"\\\\Delta T\"`, `\"v_0\"`).\n"
+    "c) Разрешённые операции в `expr`: `+`, `-`, `*`, `/`, `^` (степень), скобки `(...)`, константы `pi`, `e`, функции `sqrt(...)`, `abs(...)`, `sin(...)`, `cos(...)`, `tan(...)`, `sind(...)`, `cosd(...)`, `tand(...)` (для углов в ГРАДУСАХ!), `ln(...)`, `log10(...)`, `exp(...)`.\n"
+    "d) Умножение ВСЕГДА пиши явно со звёздочкой `*`: `m * v^2 / 2`, `2 * pi * sqrt(l / g)`, НИКОГДА `mv^2` или `2pi`.\n"
+    "e) Углы (например `alpha`) задавай в градусах (`\"unit\": \"°\"`, `\"min\": 0`, `\"max\": 180`, `\"default\": 30`) и используй `cosd(alpha)` / `sind(alpha)`.\n"
+    "f) КАЖДАЯ переменная, встречающаяся в `expr` (кроме `pi` и `e`), ОБЯЗАНА быть описана в `vars` с реалистичными школьными значениями СИ (`default`, `min`, `max`, `step` — все числа, `min < max`, `step > 0`, без деления на 0 при `default`!).\n"
+    "g) `plot_var` — `id` самой интересной входной переменной из `vars` для оси X графика (не константы вроде `g` или `R`).\n"
+    "h) Если запись — чисто химическая формула вещества (`H_2O`) или нечисловое определение без вычисления, поле `calc` не добавляй (`null`)."
+)
 
 def _get_gigachat_token(
     auth_key: str,
@@ -1155,8 +1393,38 @@ class LecMorphHandler(BaseHTTPRequestHandler):
             return
         self._serve_static(parsed.path, head_only=True)
 
+    def _get_client_ip(self) -> str:
+        raw_ip = (self.client_address[0] if self.client_address else "") or "unknown"
+        if str(os.environ.get("TRUST_PROXY") or "").strip().lower() in ("1", "true", "yes"):
+            xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if xff:
+                return xff[:64]
+        return raw_ip[:64]
+
+    def _check_api_rate_limit(self) -> bool:
+        ip = self._get_client_ip()
+        now = time.monotonic()
+        cutoff = now - _API_RATE_LIMIT_WINDOW_SEC
+        with _API_RATE_LIMIT_LOCK:
+            bucket = _API_RATE_LIMIT_BUCKETS.get(ip)
+            if bucket is None:
+                bucket = []
+                _API_RATE_LIMIT_BUCKETS[ip] = bucket
+            bucket[:] = [ts for ts in bucket if ts > cutoff]
+            if len(bucket) >= _API_RATE_LIMIT_MAX_REQ:
+                return False
+            bucket.append(now)
+            if len(_API_RATE_LIMIT_BUCKETS) > 1024:
+                for k in list(_API_RATE_LIMIT_BUCKETS.keys()):
+                    if not _API_RATE_LIMIT_BUCKETS[k] or _API_RATE_LIMIT_BUCKETS[k][-1] <= cutoff:
+                        _API_RATE_LIMIT_BUCKETS.pop(k, None)
+        return True
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/api/") and not parsed.path.startswith("/api/video/jobs/") and not self._check_api_rate_limit():
+            self._send_json(429, {"error_message": "Слишком много запросов. Повторите через минуту."})
+            return
         if parsed.path == "/api/health":
             cfg = _get_server_config()
             allow_shared = bool(cfg.get("ALLOW_SHARED_SERVER_KEYS"))
@@ -1212,6 +1480,9 @@ class LecMorphHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/api/") and not self._check_api_rate_limit():
+            self._send_json(429, {"error_message": "Слишком много запросов. Повторите через минуту."})
+            return
         if parsed.path == "/api/yandex/stt":
             self._handle_yandex_stt(parsed.query)
         elif parsed.path == "/api/keys":
@@ -1243,6 +1514,9 @@ class LecMorphHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/api/") and not parsed.path.startswith("/api/video/jobs/") and not self._check_api_rate_limit():
+            self._send_json(429, {"error_message": "Слишком много запросов. Повторите через минуту."})
+            return
         if parsed.path == "/api/keys":
             self._handle_keys_delete(parsed.query)
             return
@@ -1322,10 +1596,14 @@ class LecMorphHandler(BaseHTTPRequestHandler):
                 conn.close()
 
     def _check_login_rate_limit(self, email: str = "") -> bool:
-        client_ip = self.client_address[0] if self.client_address else "unknown"
+        client_ip = self._get_client_ip()
         bucket = (client_ip, email.lower())
         now = time.monotonic()
         with _LOGIN_LIMIT_LOCK:
+            if len(_LOGIN_FAILURES) > 1024:
+                for k in list(_LOGIN_FAILURES.keys()):
+                    if not _LOGIN_FAILURES[k] or now - _LOGIN_FAILURES[k][-1] >= 300.0:
+                        _LOGIN_FAILURES.pop(k, None)
             attempts = [ts for ts in _LOGIN_FAILURES.get(bucket, []) if now - ts < 300.0]
             if attempts:
                 _LOGIN_FAILURES[bucket] = attempts
@@ -1334,7 +1612,7 @@ class LecMorphHandler(BaseHTTPRequestHandler):
             return len(attempts) < 10
 
     def _record_login_failure(self, email: str = ""):
-        client_ip = self.client_address[0] if self.client_address else "unknown"
+        client_ip = self._get_client_ip()
         bucket = (client_ip, email.lower())
         now = time.monotonic()
         with _LOGIN_LIMIT_LOCK:
@@ -1343,7 +1621,7 @@ class LecMorphHandler(BaseHTTPRequestHandler):
             _LOGIN_FAILURES[bucket] = attempts
 
     def _clear_login_failures(self, email: str = ""):
-        client_ip = self.client_address[0] if self.client_address else "unknown"
+        client_ip = self._get_client_ip()
         bucket = (client_ip, email.lower())
         with _LOGIN_LIMIT_LOCK:
             _LOGIN_FAILURES.pop(bucket, None)
@@ -1965,50 +2243,65 @@ class LecMorphHandler(BaseHTTPRequestHandler):
         try:
             payload = self._read_json_body()
             text = _clean_str(payload.get("text"))
+            context = _clean_str(payload.get("context"))[:500]
             if not text:
                 self._send_json(400, {"error_message": "Empty text"})
                 return
             auth_key, scope, model, ssl_ctx = self._resolve_gigachat_creds(payload)
 
             system_prompt = (
-                "Ты экспертный редактор конспектов по физике и математике. "
-                "Тебе дают сырую транскрипцию русской устной речи после Yandex SpeechKit.\n"
-                "ЗАДАЧИ:\n"
-                "1) Исправь пунктуацию и явные ошибки распознавания речи, НЕ выдумывая лишних фактов и НЕ вставляя английские/транслитные слова вместо русских.\n"
-                "2) Все продиктованные физические и математические формулы, переменные и единицы измерения переведи в чистый KaTeX-совместимый LaTeX внутри $...$ в поле formatted_text.\n"
-                "Учитывай типичную русскую фонетику SpeechKit для физических букв и формул:\n"
-                "- 'эф равно эм а' / 'ф равно ма' -> $F = m \\cdot a$\n"
-                "- 'эф трения равно мю эн' / 'мю на эн' -> $F_{\\text{тр}} = \\mu N$\n"
-                "- 'пэ равно ро жэ аш' / 'давление равно ро г аш' -> $p = \\rho g h$\n"
-                "- 'е кинетическая равно эм вэ квадрат пополам' / 'на два' -> $E_{\\text{к}} = \\frac{m v^2}{2}$\n"
-                "- 'е потенциальная равно эм жэ аш' -> $E_{\\text{п}} = m g h$\n"
-                "- 'ай равно у делить на эр' / 'и равно у на эр' -> $I = \\frac{U}{R}$\n"
-                "- 'ку равно цэ эм дельта тэ' -> $Q = c m \\Delta T$\n"
-                "- 'пэ вэ равно ню эр тэ' -> $pV = \\nu R T$\n"
-                "- 'тэ равно два пи корень из эль на жэ' -> $T = 2\\pi \\sqrt{\\frac{l}{g}}$\n"
-                "- 'а равно эф эс косинус альфа' -> $A = F s \\cos\\alpha$\n"
-                "- 'кпд равно а полезное на а затраченное на сто процентов' -> $\\eta = \\frac{A_{\\text{пол}}}{A_{\\text{затр}}} \\cdot 100\\%$\n"
-                "- 'эф равно ка ку один ку два на эр квадрат' -> $F = k \\frac{|q_1 q_2|}{r^2}$\n"
-                "- 'е равно эм цэ квадрат' -> $E = m c^2$\n"
-                "- 'лямбда равно аш делить на пэ' -> $\\lambda = \\frac{h}{p}$\n"
-                "НЕ используй \\ce{...} — для химии пиши \\mathrm{H_2O}. Внутри LaTeX знак процента пиши как \\%.\n"
-                "3) Извлеки каждую формулу в массив formulas: объекты {title, latex, note}, где latex — чистый LaTeX БЕЗ внешних знаков $.\n"
-                "4) Поставь is_exam_accent: true, если преподаватель выделяет формулу/правило, предупреждает о контрольной, проверочной, самостоятельной, экзамене, зачёте или просит запомнить/записать важный момент.\n"
-                "Верни ТОЛЬКО валидный JSON без markdown-обёрток (в JSON-строках все бэкслэши LaTeX удваивай: \\\\frac, \\\\rho, \\\\cdot):"
-                '{"formatted_text": "...", "formulas": [{"title": "...", "latex": "...", "note": "..."}], "is_exam_accent": false}'
+                "Ты экспертный расшифровщик и редактор учебных конспектов (физика, математика, химия, информатика). "
+                "На вход приходит сырая фраза после распознавания русской речи (Yandex SpeechKit STT).\n"
+                "ГЛАВНАЯ ПРОБЛЕМА STT: распознаватель речи НЕ знает формул и часто превращает продиктованные буквы и греческие символы "
+                "в слипшиеся, разорванные или похожие по звучанию русские слова (омофоны).\n\n"
+                "ТВОИ ЗАДАЧИ:\n"
+                "1) Прочитай фразу ВСЛУХ по-русски и проверь, не спрятана ли в ней формула, выражение или обозначение, искажённое STT.\n"
+                "Типичные искажения STT (ориентируйся на звучание, а не только на точные примеры):\n"
+                "- слипшиеся/разорванные формулы: 'Рожеаш' / 'Ро же аш' / 'ро жэ аш' / 'ро г аш' -> $\\rho g h$ (или $p = \\rho g h$); "
+                "'эмжеаш' / 'эм же аш' -> $m g h$; 'эмвэквадрат пополам' / 'мв квадрат на два' -> $\\frac{m v^2}{2}$; "
+                "'эмцэквадрат' -> $m c^2$; 'пэвэ равно нюэртэ' / 'пэ вэ равно ню эр тэ' -> $pV = \\nu R T$; "
+                "'мюэн' / 'мю эн' / 'мю на эн' -> $\\mu N$; 'ашню' / 'аш ню' -> $h\\nu$; "
+                "'пир квадрат' / 'пи эр квадрат' -> $\\pi r^2$; 'два пи эр' -> $2\\pi r$; 'цээмдельтатэ' -> $c m \\Delta T$.\n"
+                "- буквы латиницы и греческого алфавита по-русски: "
+                "а/бэ/цэ/дэ/е/эф/жэ/аш/и(ай)/ка/эль/эм/эн/о/пэ/ку/эр/эс/тэ/у/вэ/икс/игрек/зет; "
+                "альфа ($\\alpha$), бета ($\\beta$), гамма ($\\gamma$), дельта ($\\Delta$), эпсилон ($\\varepsilon$), "
+                "эта ($\\eta$), тета ($\\theta$), лямбда ($\\lambda$), мю ($\\mu$), ню ($\\nu$), пи ($\\pi$), ро ($\\rho$), "
+                "сигма ($\\sigma$), тау ($\\tau$), фи ($\\varphi$), омега ($\\omega$).\n"
+                "- классические формулы: 'эф равно эм а' / 'ф равно ма' -> $F = m a$; 'и равно у на эр' / 'ай равно у делить на эр' -> $I = \\frac{U}{R}$; "
+                "'эф трения равно мю эн' -> $F_{\\text{тр}} = \\mu N$; 'тэ равно два пи корень из эль на жэ' -> $T = 2\\pi\\sqrt{\\frac{l}{g}}$; "
+                "'а равно эф эс косинус альфа' -> $A = F s \\cos\\alpha$; 'дискриминант бэ квадрат минус четыре а цэ' -> $D = b^2 - 4ac$; "
+                "'аш два о' -> $\\mathrm{H_2O}$; 'аш два эс о четыре' -> $\\mathrm{H_2SO_4}$.\n"
+                "- короткие фразы (даже 1–3 слова вроде 'Рожеаш' или 'Ро же аш' без слова 'равно'): если по звучанию это формула, "
+                "ОБЯЗАТЕЛЬНО переведи её в LaTeX в formatted_text и добавь в массив formulas (можно указать полное известное уравнение в note/latex).\n"
+                "2) В formatted_text: исправь пунктуацию и явные ошибки STT, все формулы/переменные/единицы оберни в KaTeX-совместимый LaTeX `$...$`. "
+                "НЕ используй `\\ce{...}` (для химии пиши `\\mathrm{...}`). Знак процента внутри LaTeX пиши как `\\%`. "
+                "Если в фразе обычная речь без формул ('откройте тетради', 'всем привет') — оставь смысл как есть и верни `formulas: []`, ничего не выдумывай.\n"
+                "3) В массиве formulas перечисли найденные формулы: объекты `{title, latex, note, calc}`, где `latex` — чистый LaTeX БЕЗ внешних знаков `$`.\n"
+                + CALC_SPEC_PROMPT_RULES
+                + "\n4) `is_exam_accent: true` — если учитель акцентирует важность, говорит про контрольную, проверочную, экзамен, зачёт или просит запомнить/записать.\n\n"
+                "ПРИМЕРЫ:\n"
+                "Вход: \"Рожеаш\"\n"
+                'Выход: {"formatted_text": "$\\\\rho g h$", "formulas": [{"title": "Гидростатическое давление", "latex": "p = \\\\rho g h", "note": "$\\\\rho$ — плотность, $g$ — ускорение свободного падения, $h$ — глубина", "calc": {"target": "p", "target_name": "Гидростатическое давление", "target_unit": "Па", "expr": "rho * g * h", "vars": [{"id": "rho", "symbol": "\\\\rho", "name": "Плотность", "unit": "кг/м³", "default": 1000, "min": 100, "max": 14000, "step": 50}, {"id": "g", "symbol": "g", "name": "Ускорение св. падения", "unit": "м/с²", "default": 9.81, "min": 1, "max": 25, "step": 0.01}, {"id": "h", "symbol": "h", "name": "Глубина", "unit": "м", "default": 5, "min": 0.1, "max": 50, "step": 0.1}], "plot_var": "h"}}], "is_exam_accent": false}\n'
+                "Вход: \"Запишите, это будет на контрольной: работа равна эф эс косинус альфа\"\n"
+                'Выход: {"formatted_text": "Запишите, это будет на контрольной: $A = F s \\\\cos\\\\alpha$.", "formulas": [{"title": "Механическая работа", "latex": "A = F s \\\\cos\\\\alpha", "note": "Работа постоянной силы под углом $\\\\alpha$ к перемещению", "calc": {"target": "A", "target_name": "Механическая работа", "target_unit": "Дж", "expr": "F * s * cosd(alpha)", "vars": [{"id": "F", "symbol": "F", "name": "Сила", "unit": "Н", "default": 20, "min": 0, "max": 200, "step": 1}, {"id": "s", "symbol": "s", "name": "Перемещение", "unit": "м", "default": 5, "min": 0, "max": 50, "step": 0.5}, {"id": "alpha", "symbol": "\\\\alpha", "name": "Угол", "unit": "°", "default": 30, "min": 0, "max": 180, "step": 1}], "plot_var": "alpha"}}], "is_exam_accent": true}\n'
+                "Вход: \"Откройте учебник на странице сорок два\"\n"
+                'Выход: {"formatted_text": "Откройте учебник на странице 42.", "formulas": [], "is_exam_accent": false}\n\n'
+                "Верни ТОЛЬКО валидный JSON без markdown-обёрток (в JSON-строках все бэкслэши LaTeX удваивай: \\\\frac, \\\\rho, \\\\cdot)."
             )
+
+            user_msg = f"Контекст предыдущих фраз урока: {context}\n\nТекущая фраза STT:\n{text}" if context else text
 
             raw = _gigachat_chat(
                 auth_key,
                 scope,
                 [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": text},
+                    {"role": "user", "content": user_msg},
                 ],
                 model=model,
                 ssl_ctx=ssl_ctx,
                 temperature=0.1,
-                max_tokens=900,
+                max_tokens=1300,
             )
             parsed = _parse_json_loose(raw)
             formatted_text = _normalize_math_text(parsed.get("formatted_text") or "").strip() or text
@@ -2042,7 +2335,7 @@ class LecMorphHandler(BaseHTTPRequestHandler):
                 "Ты интеллектуальный конспектолог и преподаватель физики/математики LecMorph на базе GigaChat. "
                 "Твоя задача — составить качественную шпаргалку из 5–6 ключевых формул по теме урока и структурированный мини-конспект.\n"
                 "ПРАВИЛА:\n"
-                "1) Если в тексте лекции есть конкретные формулы — обязательно включи их в cheatsheet.\n"
+                "1) Учитывай, что в тексте урока могут быть искажения распознавания речи (STT): слипшиеся или фонетические формулы ('Рожеаш' -> $p = \\rho g h$, 'эмжеаш' -> $E_{\\text{п}} = mgh$, 'пэвэ нюэртэ' -> $pV = \\nu R T$ и т.п.) — обязательно расшифруй их в нормальный LaTeX и включи в cheatsheet.\n"
                 "2) Определи тему урока (или используй заданную тему) и ОБЯЗАТЕЛЬНО дополни cheatsheet до 5–6 самых важных формул и законов именно по этой теме "
                 "(даже если преподаватель назвал тему вскользь или ещё не успел продиктовать все формулы).\n"
                 "3) В полях latex указывай чистый KaTeX-совместимый LaTeX БЕЗ внешних $ (например 'F = m \\\\cdot a', 'p = \\\\rho g h', '\\\\eta = \\\\frac{A_{\\\\text{пол}}}{A_{\\\\text{затр}}} \\\\times 100\\\\%'). "
@@ -2050,10 +2343,11 @@ class LecMorphHandler(BaseHTTPRequestHandler):
                 "4) В поле note кратко поясни физический смысл и обозначения величин (формулы внутри текста оборачивай в $...$).\n"
                 "5) В summary заполни topic, key_points (3–5 кратких тезисов по теме с формулами в $...$), exam_accent и homework.\n"
                 "6) В поле lesson_title придумай короткое, ёмкое и понятное название для истории уроков (2–5 слов на русском, без кавычек и точек в конце, например: 'Динамика и законы сохранения').\n"
+                "7) " + CALC_SPEC_PROMPT_RULES + "\n"
                 "Верни ТОЛЬКО валидный JSON без markdown-обёрток (бэкслэши в JSON-строках удваивай):\n"
                 "{\n"
                 '  "lesson_title": "...",\n'
-                '  "cheatsheet": [{"title": "...", "latex": "...", "note": "..."}],\n'
+                '  "cheatsheet": [{"title": "...", "latex": "...", "note": "...", "calc": {"target": "...", "target_name": "...", "target_unit": "...", "expr": "...", "vars": [{"id": "...", "symbol": "...", "name": "...", "unit": "...", "default": 1, "min": 0, "max": 10, "step": 0.1}], "plot_var": "..."}}],\n'
                 '  "summary": {\n'
                 '    "topic": "...",\n'
                 '    "key_points": ["..."],\n'
@@ -2082,7 +2376,7 @@ class LecMorphHandler(BaseHTTPRequestHandler):
                 model=model,
                 ssl_ctx=ssl_ctx,
                 temperature=0.2,
-                max_tokens=1600,
+                max_tokens=2600,
             )
             parsed = _parse_json_loose(raw)
             cheatsheet = _normalize_formulas_list(parsed.get("cheatsheet"))
@@ -2196,9 +2490,10 @@ class LecMorphHandler(BaseHTTPRequestHandler):
             system_prompt = (
                 "Ты распознаёшь записи и формулы с фотографии школьной/вузовской доски или тетради. "
                 "Перепиши все формулы, уравнения и ключевые надписи. В description формулы оформляй в $...$. "
-                "В поле formulas верни массив {title, latex, note} (в latex — чистый LaTeX без $). "
-                "Верни ТОЛЬКО валидный JSON без markdown-обёрток: "
-                '{"description": "...", "formulas": [{"title": "...", "latex": "...", "note": "..."}]}'
+                "В поле formulas верни массив {title, latex, note, calc} (в latex — чистый LaTeX без $).\n"
+                + CALC_SPEC_PROMPT_RULES
+                + "\nВерни ТОЛЬКО валидный JSON без markdown-обёрток (бэкслэши LaTeX удваивай): "
+                '{"description": "...", "formulas": [{"title": "...", "latex": "...", "note": "...", "calc": {...}}]}'
             )
 
             raw = _gigachat_chat(
@@ -2212,7 +2507,7 @@ class LecMorphHandler(BaseHTTPRequestHandler):
                 ssl_ctx=ssl_ctx,
                 attachments=[file_id],
                 temperature=0.1,
-                max_tokens=900,
+                max_tokens=1500,
             )
             parsed = _parse_json_loose(raw)
             description = _normalize_math_text(parsed.get("description") or "").strip() or _normalize_math_text(raw).strip()
@@ -2365,7 +2660,11 @@ class LecMorphHandler(BaseHTTPRequestHandler):
             )
             return
 
-        job = _create_video_job(owner_key, "url", safe_url)
+        try:
+            job = _create_video_job(owner_key, "url", safe_url)
+        except RuntimeError as err:
+            self._send_json(429, {"error_message": str(err)})
+            return
         worker = threading.Thread(
             target=_run_video_url_job,
             args=(job, safe_url, api_key, folder_id, lang, topic),
@@ -2415,8 +2714,9 @@ class LecMorphHandler(BaseHTTPRequestHandler):
         safe_name = os.path.basename(decoded_name) or "video_lesson.mp4"
         safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", safe_name)[:120] or "video_lesson.mp4"
         ext = os.path.splitext(safe_name)[1].lower()
-        if not re.match(r"^\.[a-z0-9]{1,8}$", ext):
-            ext = ".bin"
+        if ext not in _ALLOWED_UPLOAD_EXTS:
+            self._send_json(400, {"error_message": "Неподдерживаемый формат файла. Используйте mp4, mkv, webm, mov, avi, mp3, wav, ogg, m4a, aac или flac."})
+            return
 
         tmp_dir = tempfile.mkdtemp(prefix="lecmorph_up_")
         upload_path = os.path.join(tmp_dir, f"upload{ext}")
@@ -2438,7 +2738,12 @@ class LecMorphHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error_message": f"Ошибка загрузки файла: {err}"})
             return
 
-        job = _create_video_job(owner_key, "file", safe_name)
+        try:
+            job = _create_video_job(owner_key, "file", safe_name)
+        except RuntimeError as err:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            self._send_json(429, {"error_message": str(err)})
+            return
         worker = threading.Thread(
             target=_run_video_file_job,
             args=(job, tmp_dir, upload_path, safe_name, api_key, folder_id),
@@ -2498,9 +2803,7 @@ def _find_ffmpeg_exe():
 
 
 def _has_yt_dlp() -> bool:
-    if importlib.util.find_spec("yt_dlp") is not None:
-        return True
-    return bool(shutil.which("yt-dlp"))
+    return importlib.util.find_spec("yt_dlp") is not None
 
 
 def _get_media_capabilities() -> dict:
@@ -2527,39 +2830,39 @@ def _validate_public_video_url(raw_url: str) -> str:
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host or host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
         raise ValueError("Локальные и внутренние адреса не поддерживаются.")
+    def _is_public_ip(ip_obj) -> bool:
+        if getattr(ip_obj, "ipv4_mapped", None) is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        return bool(ip_obj.is_global) and not (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        )
+
     try:
         ip_literal = ipaddress.ip_address(host)
     except ValueError:
         ip_literal = None
     if ip_literal is not None:
-        if (
-            ip_literal.is_private
-            or ip_literal.is_loopback
-            or ip_literal.is_link_local
-            or ip_literal.is_multicast
-            or ip_literal.is_reserved
-            or ip_literal.is_unspecified
-        ):
+        if not _is_public_ip(ip_literal):
             raise ValueError("Запрещённый IP-адрес источника видео.")
     else:
         try:
             infos = socket.getaddrinfo(host, None)
+            if not infos:
+                raise ValueError("Не удалось разрешить домен источника видео.")
             for info in infos:
                 addr = info[4][0].split("%", 1)[0]
                 ip_obj = ipaddress.ip_address(addr)
-                if (
-                    ip_obj.is_private
-                    or ip_obj.is_loopback
-                    or ip_obj.is_link_local
-                    or ip_obj.is_multicast
-                    or ip_obj.is_reserved
-                    or ip_obj.is_unspecified
-                ):
+                if not _is_public_ip(ip_obj):
                     raise ValueError("Адрес ведёт во внутреннюю сеть.")
         except ValueError:
             raise
         except OSError:
-            pass
+            raise ValueError("Не удалось проверить IP-адрес источника видео (ошибка DNS).")
     return url
 
 
@@ -2639,6 +2942,9 @@ def _create_video_job(owner_key: str, source_type: str, source_label: str) -> di
     }
     with _VIDEO_JOBS_LOCK:
         _cleanup_video_jobs_locked(now)
+        active_cnt = sum(1 for j in _VIDEO_JOBS.values() if j["status"] in ("queued", "downloading", "transcoding", "recognizing"))
+        if active_cnt >= MAX_ACTIVE_VIDEO_JOBS:
+            raise RuntimeError("Уже выполняется максимум видеозадач. Дождитесь завершения или отмените текущую.")
         _VIDEO_JOBS[job_id] = job
     return job
 
@@ -2729,6 +3035,8 @@ def _transcode_to_pcm16(ffmpeg_exe: str, source_path: str, pcm_path: str, cancel
         "-hide_banner",
         "-loglevel",
         "error",
+        "-protocol_whitelist",
+        "file",
         "-i",
         source_path,
         "-vn",
@@ -2741,27 +3049,39 @@ def _transcode_to_pcm16(ffmpeg_exe: str, source_path: str, pcm_path: str, cancel
         pcm_path,
     ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        creationflags=creationflags,
-    )
-    start_t = time.monotonic()
-    while proc.poll() is None:
-        if cancel_event.is_set():
-            proc.terminate()
-            try:
-                proc.wait(timeout=4)
-            except Exception:
+    err_log_path = pcm_path + ".ffmpeg.err"
+    with open(err_log_path, "wb") as err_fh:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=err_fh,
+            creationflags=creationflags,
+        )
+        start_t = time.monotonic()
+        while proc.poll() is None:
+            if cancel_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=4)
+                except Exception:
+                    proc.kill()
+                raise _VideoJobCancelled()
+            if time.monotonic() - start_t > 360:
                 proc.kill()
-            raise _VideoJobCancelled()
-        if time.monotonic() - start_t > 360:
-            proc.kill()
-            raise RuntimeError("Таймаут декодирования аудиодорожки видео.")
-        time.sleep(0.25)
+                raise RuntimeError("Таймаут декодирования аудиодорожки видео.")
+            time.sleep(0.25)
 
-    stderr_out = (proc.stderr.read() or b"").decode("utf-8", "replace").strip()
+    try:
+        with open(err_log_path, "rb") as rf:
+            stderr_out = rf.read(8192).decode("utf-8", "replace").strip()
+    except OSError:
+        stderr_out = ""
+    finally:
+        try:
+            os.remove(err_log_path)
+        except OSError:
+            pass
+
     if proc.returncode != 0 or not os.path.isfile(pcm_path) or os.path.getsize(pcm_path) < 6400:
         if "does not contain any stream" in stderr_out or "Output file #0 does not contain" in stderr_out:
             raise ValueError("В этом видео не найдена звуковая дорожка.")

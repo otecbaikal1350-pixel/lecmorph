@@ -15,7 +15,7 @@ document.addEventListener('DOMContentLoaded', () => {
     mediaRecorder: null,
     recordedAudioChunks: [],
     animFrameId: null,
-    beepAudioCtx: null,
+    pendingAudioSeek: null,
 
     totalWords: 0,
     totalPhotos: 0,
@@ -35,6 +35,11 @@ document.addEventListener('DOMContentLoaded', () => {
     pendingLessonAnalyze: false,
     lastCheatsheet: [],
     lastSummary: null,
+    lessonAudioUrl: null,
+    lessonAudioOffsetSec: 0,
+    playingCardId: null,
+    lastSttStats: null,
+    mediaRunToken: 0,
     currentUser: null,
     authToken: localStorage.getItem('lecmorph_auth_token') || '',
     guestId: '',
@@ -99,6 +104,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const statDuration = document.getElementById('stat-duration');
 
   const timelineFeed = document.getElementById('timeline-feed');
+  const lessonAudioBar = document.getElementById('lesson-audio-bar');
+  const lessonAudioEl = document.getElementById('lesson-audio');
   const emptyFeed = document.getElementById('empty-feed');
   const voiceSearchInput = document.getElementById('voice-search-input');
   const searchClearBtn = document.getElementById('search-clear-btn');
@@ -367,6 +374,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function cancelActiveMediaTranscription(silent = false) {
     state.clientTranscribeCancelled = true;
+    state.mediaRunToken++;
     const jobId = state.activeVideoJobId;
     if (state.videoJobPollTimer) {
       clearTimeout(state.videoJobPollTimer);
@@ -383,6 +391,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     setMediaBusy(false);
     hideMediaProgress();
+    if (!state.isRecording && liveIndicator && liveIndicator.textContent === 'ВИДЕО') {
+      liveIndicator.textContent = 'Готов';
+    }
     if (!silent) {
       showToast('Распознавание видео остановлено.');
     }
@@ -392,20 +403,23 @@ document.addEventListener('DOMContentLoaded', () => {
     btnCancelMediaJob.addEventListener('click', () => cancelActiveMediaTranscription(false));
   }
 
-  async function pollVideoJobUntilDone(jobId, sessionId, labelTitle) {
+  async function pollVideoJobUntilDone(jobId, sessionId, labelTitle, runToken = state.mediaRunToken) {
+    const t0 = performance.now();
     let afterSeq = 0;
     let appliedTitle = false;
     let gotAnySpeech = false;
+    let pollRetries = 0;
 
     return new Promise((resolve, reject) => {
       const step = async () => {
-        if (sessionId !== state.lessonSessionId || state.activeVideoJobId !== jobId) {
+        if (sessionId !== state.lessonSessionId || state.activeVideoJobId !== jobId || runToken !== state.mediaRunToken) {
           resolve(false);
           return;
         }
         try {
           const data = await apiFetch(`/api/video/jobs/${encodeURIComponent(jobId)}?after=${afterSeq}`);
-          if (sessionId !== state.lessonSessionId || state.activeVideoJobId !== jobId) {
+          pollRetries = 0;
+          if (sessionId !== state.lessonSessionId || state.activeVideoJobId !== jobId || runToken !== state.mediaRunToken) {
             resolve(false);
             return;
           }
@@ -445,6 +459,13 @@ document.addEventListener('DOMContentLoaded', () => {
           if (data.status === 'done') {
             state.activeVideoJobId = null;
             if (gotAnySpeech) {
+              state.lastSttStats = {
+                audioSec: Number(data.durationSec) || 0,
+                processingMs: performance.now() - t0,
+                chunks: Number(data.totalChunks || data.recognizedChunks || afterSeq) || 1,
+                failed: 0,
+                at: Date.now(),
+              };
               scheduleLessonAnalysis();
               showToast(`Видео распознано! Фрагментов: ${data.recognizedChunks || afterSeq}.`);
             } else {
@@ -466,6 +487,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
           state.videoJobPollTimer = setTimeout(step, 900);
         } catch (err) {
+          if (pollRetries < 3 && (!err.status || err.status >= 500 || err.status === 429)) {
+            pollRetries++;
+            state.videoJobPollTimer = setTimeout(step, 1500 * pollRetries);
+            return;
+          }
           state.activeVideoJobId = null;
           reject(err);
         }
@@ -492,11 +518,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!ensureYandexReadyForMedia()) return;
 
     const sessionId = state.lessonSessionId;
+    const runToken = ++state.mediaRunToken;
     state.clientTranscribeCancelled = false;
+    clearLessonAudio();
     setMediaBusy(true);
     showMediaProgress('Загрузка видеопотока...', 'Подключаемся к источнику видео...', 4);
     if (!state.isRecording && liveIndicator) {
-      liveIndicator.textContent = 'ВИДЕО';
+      liveIndicator.textContent = 'Видео';
       liveIndicator.className = 'live-pill';
     }
 
@@ -506,26 +534,39 @@ document.addEventListener('DOMContentLoaded', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url, lang: 'ru-RU', topic: 'general' }),
       });
-      if (sessionId !== state.lessonSessionId) return;
+      if (sessionId !== state.lessonSessionId || runToken !== state.mediaRunToken) {
+        if (res && res.jobId) {
+          fetch(`${getApiBaseUrl()}/api/video/jobs/${encodeURIComponent(res.jobId)}`, {
+            method: 'DELETE',
+            headers: buildAuthHeaders(),
+          }).catch(() => {});
+        }
+        return;
+      }
       state.activeVideoJobId = res.jobId;
       showToast('Загрузка видеоурока по ссылке началась...');
       setMobileView('feed');
-      await pollVideoJobUntilDone(res.jobId, sessionId, url);
+      await pollVideoJobUntilDone(res.jobId, sessionId, url, runToken);
     } catch (err) {
       console.error('Video URL transcription error:', err);
       showToast('Видео по ссылке: ' + err.message);
     } finally {
-      if (state.videoJobPollTimer) {
-        clearTimeout(state.videoJobPollTimer);
-        state.videoJobPollTimer = null;
+      if (runToken === state.mediaRunToken) {
+        if (state.videoJobPollTimer) {
+          clearTimeout(state.videoJobPollTimer);
+          state.videoJobPollTimer = null;
+        }
+        state.activeVideoJobId = null;
+        setMediaBusy(false);
+        hideMediaProgress();
+        if (!state.isRecording && liveIndicator) {
+          liveIndicator.textContent = state.speechItems.length ? 'Завершено' : 'Готов';
+        }
       }
-      state.activeVideoJobId = null;
-      setMediaBusy(false);
-      hideMediaProgress();
     }
   }
 
-  async function uploadMediaFileToServer(file, sessionId) {
+  async function uploadMediaFileToServer(file, sessionId, runToken = state.mediaRunToken) {
     if (file.size > 512 * 1024 * 1024) {
       throw new Error('Файл слишком большой (максимум 512 МБ).');
     }
@@ -542,10 +583,18 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!resp.ok) {
       throw new Error(data.error_message || `HTTP ${resp.status}`);
     }
-    if (sessionId !== state.lessonSessionId) return;
+    if (sessionId !== state.lessonSessionId || runToken !== state.mediaRunToken) {
+      if (data && data.jobId) {
+        fetch(`${getApiBaseUrl()}/api/video/jobs/${encodeURIComponent(data.jobId)}`, {
+          method: 'DELETE',
+          headers: buildAuthHeaders(),
+        }).catch(() => {});
+      }
+      return;
+    }
     state.activeVideoJobId = data.jobId;
     setMobileView('feed');
-    await pollVideoJobUntilDone(data.jobId, sessionId, file.name);
+    await pollVideoJobUntilDone(data.jobId, sessionId, file.name, runToken);
   }
 
   async function handleMediaFileSelected(file) {
@@ -561,13 +610,16 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!ensureYandexReadyForMedia()) return;
 
     const sessionId = state.lessonSessionId;
+    const runToken = ++state.mediaRunToken;
     state.clientTranscribeCancelled = false;
     setMediaBusy(true);
     showMediaProgress(file.name, 'Декодирование звуковой дорожки...', 5);
     if (!state.isRecording && liveIndicator) {
-      liveIndicator.textContent = 'ВИДЕО';
+      liveIndicator.textContent = 'Видео';
       liveIndicator.className = 'live-pill';
     }
+
+    const playableInBrowser = /\.(mp3|wav|ogg|m4a|aac|flac|opus|mp4|webm|mov|m4v)$/i.test(file.name || '');
 
     try {
       const BROWSER_DECODE_LIMIT_BYTES = 95 * 1024 * 1024;
@@ -577,9 +629,9 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
           showToast(`Извлекаем аудио из «${file.name}»...`);
           const arrayBuffer = await file.arrayBuffer();
-          if (state.clientTranscribeCancelled || sessionId !== state.lessonSessionId) return;
+          if (runToken !== state.mediaRunToken || sessionId !== state.lessonSessionId) return;
           const audioData = await audioBufferTo16kMonoFloat32(arrayBuffer);
-          if (state.clientTranscribeCancelled || sessionId !== state.lessonSessionId) return;
+          if (runToken !== state.mediaRunToken || sessionId !== state.lessonSessionId) return;
           const durSec = Math.max(1, Math.round(audioData.length / 16000));
           if (!state.isRecording) {
             state.timerSeconds = Math.max(state.timerSeconds, durSec);
@@ -590,13 +642,16 @@ document.addEventListener('DOMContentLoaded', () => {
           if (state.isLessonTitleAuto || !state.currentLessonTitle) {
             state.currentLessonTitle = file.name.replace(/\.[^/.]+$/, '').slice(0, 64);
           }
-          await recognizeFloat32WithYandexSpeechKit(audioData, 0, sessionId, { showProgress: true, label: file.name });
-          if (sessionId === state.lessonSessionId) {
+          if (sessionId === state.lessonSessionId && runToken === state.mediaRunToken) {
+            setLessonAudio(file, 0);
+          }
+          await recognizeFloat32WithYandexSpeechKit(audioData, 0, sessionId, { showProgress: true, label: file.name, runToken });
+          if (sessionId === state.lessonSessionId && runToken === state.mediaRunToken) {
             setMobileView('feed');
           }
           return;
         } catch (decodeErr) {
-          if (state.clientTranscribeCancelled || sessionId !== state.lessonSessionId) return;
+          if (runToken !== state.mediaRunToken || sessionId !== state.lessonSessionId) return;
           if (!serverVideoReady) {
             throw new Error(
               'Браузер не смог декодировать этот видеоформат. Для серверного декодирования .mkv/.avi установите imageio-ffmpeg.'
@@ -610,18 +665,28 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!serverVideoReady) {
         throw new Error('Файл больше 95 МБ — для обработки на сервере установите FFmpeg (pip install imageio-ffmpeg).');
       }
-      await uploadMediaFileToServer(file, sessionId);
+      if (playableInBrowser) {
+        setLessonAudio(file, 0);
+      } else {
+        clearLessonAudio();
+      }
+      await uploadMediaFileToServer(file, sessionId, runToken);
     } catch (err) {
       console.error('Media file transcription error:', err);
       showToast('Распознавание файла: ' + err.message);
     } finally {
-      if (state.videoJobPollTimer) {
-        clearTimeout(state.videoJobPollTimer);
-        state.videoJobPollTimer = null;
+      if (runToken === state.mediaRunToken) {
+        if (state.videoJobPollTimer) {
+          clearTimeout(state.videoJobPollTimer);
+          state.videoJobPollTimer = null;
+        }
+        state.activeVideoJobId = null;
+        setMediaBusy(false);
+        hideMediaProgress();
+        if (!state.isRecording && liveIndicator) {
+          liveIndicator.textContent = state.speechItems.length ? 'Завершено' : 'Готов';
+        }
       }
-      state.activeVideoJobId = null;
-      setMediaBusy(false);
-      hideMediaProgress();
     }
   }
 
@@ -823,6 +888,14 @@ document.addEventListener('DOMContentLoaded', () => {
       alert('Браузер блокирует микрофон на file://.\nЗапустите start_lecmorph.bat и откройте http://localhost:8080/');
       return;
     }
+    if (state.isAudioTranscribing) {
+      showToast('Дождитесь окончания текущей расшифровки медиафайла или отмените её.');
+      return;
+    }
+    if (state.serverStatus !== 'online') {
+      showToast('Для записи с микрофона нужен локальный сервер (start_lecmorph.bat). В офлайн-режиме доступен Демо-урок.');
+      return;
+    }
     if (state.serverStatus === 'online') {
       const yCheck = state.apiVerification.yandex;
       if (yCheck && yCheck.status === 'invalid') {
@@ -988,6 +1061,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function recognizeFloat32WithYandexSpeechKit(float32Data, baseTimestampSec = 0, sessionId = state.lessonSessionId, options = {}) {
+    const t0 = performance.now();
     const SAMPLE_RATE = 16000;
     const MAX_CHUNK_SAMPLES = 25 * SAMPLE_RATE;
     const endpoint = getYandexSttEndpoint();
@@ -1027,8 +1101,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let failedChunks = 0;
     let lastErrorMsg = '';
 
+    const runToken = options.runToken != null ? options.runToken : state.mediaRunToken;
     for (let idx = 0; idx < chunks.length; idx++) {
-      if (sessionId !== state.lessonSessionId || state.clientTranscribeCancelled) return;
+      if (sessionId !== state.lessonSessionId || runToken !== state.mediaRunToken) return;
       const { start, slice } = chunks[idx];
       const offsetSec = Math.floor(start / SAMPLE_RATE);
       const pct = Math.round(((idx + 1) / chunks.length) * 95);
@@ -1045,7 +1120,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const pcmBuffer = float32ToInt16PcmBuffer(slice);
       try {
         const data = await postSttChunkWithRetry(endpoint, pcmBuffer);
-        if (sessionId !== state.lessonSessionId || state.clientTranscribeCancelled) return;
+        if (sessionId !== state.lessonSessionId || runToken !== state.mediaRunToken) return;
         if (data && data.result && data.result.trim()) {
           addSpeechSegment(cleanRepeatedText(data.result.trim()), baseTimestampSec + offsetSec, null, {
             deferLessonAnalyze: true,
@@ -1060,9 +1135,16 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    if (sessionId !== state.lessonSessionId || state.clientTranscribeCancelled) return;
+    if (sessionId !== state.lessonSessionId || runToken !== state.mediaRunToken) return;
 
     if (recognizedSegments > 0) {
+      state.lastSttStats = {
+        audioSec: float32Data.length / SAMPLE_RATE,
+        processingMs: performance.now() - t0,
+        chunks: chunks.length,
+        failed: failedChunks,
+        at: Date.now(),
+      };
       scheduleLessonAnalysis();
     }
 
@@ -1091,6 +1173,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const mime = (state.mediaRecorder && state.mediaRecorder.mimeType) || 'audio/webm';
     const baseSec = state.recordingStartTimerSec || 0;
     const sessionId = state.lessonSessionId;
+    const runToken = ++state.mediaRunToken;
+    state.clientTranscribeCancelled = false;
     state.recordedAudioChunks = [];
     state.isAudioTranscribing = true;
 
@@ -1098,7 +1182,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const audioBlob = new Blob(chunksSnapshot, { type: mime });
       const arrayBuffer = await audioBlob.arrayBuffer();
       const audioData = await audioBufferTo16kMonoFloat32(arrayBuffer);
-      await recognizeFloat32WithYandexSpeechKit(audioData, baseSec, sessionId);
+      if (sessionId === state.lessonSessionId && runToken === state.mediaRunToken) {
+        setLessonAudio(audioBlob, baseSec);
+      }
+      await recognizeFloat32WithYandexSpeechKit(audioData, baseSec, sessionId, { runToken });
     } catch (err) {
       console.warn('Yandex SpeechKit error:', err);
       showToast('Yandex SpeechKit: ' + err.message);
@@ -1505,8 +1592,10 @@ document.addEventListener('DOMContentLoaded', () => {
       updateApiStatusBadges();
       return;
     }
+    const healthCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const healthTimer = healthCtrl ? setTimeout(() => healthCtrl.abort(), 3500) : null;
     try {
-      const resp = await fetch(`${getApiBaseUrl()}/api/health`);
+      const resp = await fetch(`${getApiBaseUrl()}/api/health`, healthCtrl ? { signal: healthCtrl.signal } : {});
       if (resp.ok) {
         state.serverHealth = await resp.json();
         state.serverStatus = 'online';
@@ -1517,6 +1606,8 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       state.serverHealth = null;
       state.serverStatus = 'offline';
+    } finally {
+      if (healthTimer) clearTimeout(healthTimer);
     }
     if (state.serverStatus !== 'online') {
       state.savedKeys = null;
@@ -1544,28 +1635,38 @@ document.addEventListener('DOMContentLoaded', () => {
     return /^data:image\/(png|jpeg|jpg|webp|gif|bmp|svg\+xml)[;,]/i.test(src.trim());
   }
 
-  async function openBoardImageSafely(imgSrc) {
+  function openBoardImageSafely(imgSrc) {
     if (!isSafeBoardImageUrl(imgSrc)) return;
-    const isRaster = /^data:image\/(png|jpeg|jpg|webp|gif|bmp)[;,]/i.test(imgSrc.trim());
-    if (isRaster) {
-      try {
-        const blob = await (await fetch(imgSrc)).blob();
-        const blobUrl = URL.createObjectURL(blob);
-        window.open(blobUrl, '_blank', 'noopener,noreferrer');
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-        return;
-      } catch (e) {}
-    }
-    const win = window.open('about:blank', '_blank', 'noopener,noreferrer');
-    if (win && win.document) {
-      win.document.title = 'Снимок доски — LecMorph';
-      win.document.body.style.cssText = 'margin:0;background:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;';
-      const img = win.document.createElement('img');
-      img.src = imgSrc;
-      img.alt = 'Снимок доски';
-      img.style.cssText = 'max-width:96vw;max-height:96vh;object-fit:contain;border-radius:8px;';
-      win.document.body.appendChild(img);
-    }
+    let lb = document.getElementById('board-lightbox-overlay');
+    if (lb) lb.remove();
+    lb = document.createElement('div');
+    lb.id = 'board-lightbox-overlay';
+    lb.className = 'board-lightbox-overlay';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'board-lightbox-close';
+    closeBtn.title = 'Закрыть';
+    closeBtn.textContent = '×';
+    const img = document.createElement('img');
+    img.src = imgSrc;
+    img.alt = 'Снимок доски';
+    img.className = 'board-lightbox-img';
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      lb.remove();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        close();
+      }
+    };
+    closeBtn.addEventListener('click', close);
+    lb.addEventListener('click', (e) => { if (e.target === lb) close(); });
+    document.addEventListener('keydown', onKey);
+    lb.appendChild(closeBtn);
+    lb.appendChild(img);
+    document.body.appendChild(lb);
   }
 
   function escapeHtml(str) {
@@ -1718,7 +1819,12 @@ document.addEventListener('DOMContentLoaded', () => {
   function getApiBaseUrl() {
     const custom = getConfiguredApiBaseUrl();
     if (custom) return custom;
-    if (isGitHubPagesHost() || window.location.protocol === 'file:') {
+    if (isGitHubPagesHost()) {
+      const cfg = window.LECMORPH_CONFIG || {};
+      const fromCfg = typeof cfg.githubPagesApiBase === 'string' ? normalizeApiBaseUrl(cfg.githubPagesApiBase) : '';
+      return fromCfg || DEFAULT_LOCAL_BACKEND_URL;
+    }
+    if (window.location.protocol === 'file:') {
       return DEFAULT_LOCAL_BACKEND_URL;
     }
     if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
@@ -1743,12 +1849,18 @@ document.addEventListener('DOMContentLoaded', () => {
   function formatFormulasChipsHtml(formulas) {
     if (!Array.isArray(formulas) || !formulas.length) return '';
     const chips = formulas
-      .filter(f => f && (f.latex || f.title))
-      .map(f => {
+      .map((f, idx) => {
+        if (!f || (!f.latex && !f.title)) return '';
         const titleHtml = f.title ? `<span class="formula-chip-title">${escapeHtml(f.title)}:</span>` : '';
         const mathHtml = f.latex ? renderLatexFormula(f.latex, false) : '';
-        return `<span class="formula-chip" title="${escapeHtml(f.note || '')}">${titleHtml}${mathHtml}</span>`;
+        const canCalc = Boolean(window.LecMorphFormulaLab && window.LecMorphFormulaLab.canCalculate(f));
+        if (!canCalc) {
+          return `<span class="formula-chip" title="${escapeHtml(f.note || '')}">${titleHtml}${mathHtml}</span>`;
+        }
+        const calcIcon = '<span class="formula-calc-hint" aria-hidden="true">Расчёт</span>';
+        return `<button type="button" class="formula-chip formula-chip--interactive" data-formula-idx="${idx}" title="${escapeHtml(f.note || 'Открыть калькулятор формулы')}">${titleHtml}${mathHtml}${calcIcon}</button>`;
       })
+      .filter(Boolean)
       .join('');
     return chips ? `<div class="formula-chips">${chips}</div>` : '';
   }
@@ -1785,12 +1897,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function processSegmentWithGigaChat(segmentObj, options = {}) {
     if (!segmentObj || !segmentObj.text) return;
-    if (segmentObj.text.trim().length < 12) {
+    if (segmentObj.text.trim().length < 2) {
       if (!options.deferLessonAnalyze) scheduleLessonAnalysis();
       return;
     }
 
     const sessionId = state.lessonSessionId;
+    const prevContext = state.speechItems
+      .filter((s) => s.id !== segmentObj.id)
+      .slice(-2)
+      .map((s) => s.text || s.rawText || '')
+      .filter(Boolean)
+      .join(' ');
     const card = document.getElementById(segmentObj.id);
     const header = card ? card.querySelector('.speech-header') : null;
     let aiPill = null;
@@ -1809,6 +1927,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (aiPill) aiPill.textContent = 'GigaChat расшифровывает формулы...';
         return callGigaChatApi('/api/gigachat/process-segment', {
           text: segmentObj.rawText || segmentObj.text,
+          context: prevContext,
         });
       });
 
@@ -1851,7 +1970,7 @@ document.addEventListener('DOMContentLoaded', () => {
           changed = true;
           card.classList.add('exam-highlight');
           if (header && !header.querySelector('.exam-pill')) {
-            header.insertAdjacentHTML('beforeend', '<span class="exam-pill">⚡ БУДЕТ НА КОНТРОЛЬНОЙ</span>');
+            header.insertAdjacentHTML('beforeend', '<span class="exam-pill">Будет на контрольной</span>');
           }
           state.totalRadarHits++;
           statExamRadar.textContent = state.totalRadarHits;
@@ -1917,7 +2036,7 @@ document.addEventListener('DOMContentLoaded', () => {
       statExamRadar.textContent = state.totalRadarHits;
       if (mBadgeRadar) mBadgeRadar.textContent = state.totalRadarHits;
       addRadarNotification(segmentObj);
-      showToast('⚡ Радар контрольной: учитель сделал акцент на важной формуле!');
+      showToast('Радар контрольной: учитель сделал акцент на важной формуле.');
     }
 
     renderSpeechCard(segmentObj);
@@ -1939,7 +2058,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const leftSpan = document.createElement('span');
     leftSpan.textContent = `Снимок доски к секунде [${timeFormatted}]`;
     const rightSpan = document.createElement('span');
-    rightSpan.textContent = 'OpenCV Synced · Увеличить';
+    rightSpan.textContent = 'Привязано к таймкоду · Увеличить';
     headerEl.appendChild(leftSpan);
     headerEl.appendChild(rightSpan);
     boardBox.appendChild(headerEl);
@@ -1980,7 +2099,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (item.isExamRadar) {
       const pill = document.createElement('span');
       pill.className = 'exam-pill';
-      pill.textContent = '⚡ БУДЕТ НА КОНТРОЛЬНОЙ';
+      pill.textContent = 'Будет на контрольной';
       header.appendChild(pill);
     }
     card.appendChild(header);
@@ -1999,6 +2118,24 @@ document.addEventListener('DOMContentLoaded', () => {
       card.appendChild(createBoardEmbedElement(item.boardImg, safeTime));
     }
 
+    card.title = 'Нажмите, чтобы прослушать с этого места';
+    card.addEventListener('click', (e) => {
+      const chipBtn = e.target.closest('.formula-chip--interactive');
+      if (chipBtn) {
+        e.stopPropagation();
+        const fIdx = Number(chipBtn.getAttribute('data-formula-idx'));
+        const fObj = Array.isArray(item.formulas) ? item.formulas[fIdx] : null;
+        if (fObj && window.LecMorphFormulaLab) {
+          window.LecMorphFormulaLab.open(fObj);
+        }
+        return;
+      }
+      if (e.target.closest('button, a, img, input, textarea, select, [contenteditable], .katex')) return;
+      const sel = window.getSelection();
+      if (sel && String(sel).trim().length > 0) return;
+      window.playTimestampAudio(safeSec, item.id);
+    });
+
     timelineFeed.appendChild(card);
     timelineFeed.scrollTop = timelineFeed.scrollHeight;
   }
@@ -2012,7 +2149,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const safeSec = Number.isFinite(Number(item.timestampSec)) ? Number(item.timestampSec) : 0;
     const safeTime = item.timeFormatted || formatTime(safeSec);
     const rawText = String(item.text || '');
-    const snippet = rawText.length > 80 ? `${rawText.slice(0, 80)}...` : rawText;
 
     const radarEl = document.createElement('div');
     radarEl.className = 'radar-item';
@@ -2043,38 +2179,145 @@ document.addEventListener('DOMContentLoaded', () => {
     radarList.prepend(radarEl);
   }
 
+  function clearPlayingCardHighlight() {
+    if (state.playingCardId) {
+      const prev = document.getElementById(state.playingCardId);
+      if (prev) prev.classList.remove('speech-card--playing');
+      state.playingCardId = null;
+    }
+  }
+
+  function cleanTextForSpeech(raw) {
+    return String(raw || '')
+      .replace(/\$\$([\s\S]*?)\$\$/g, ' формула ')
+      .replace(/\$([^$]+)\$/g, (_, expr) => ' ' + expr.replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}^_\\]/g, ' ') + ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function setLessonAudio(blobOrFile, offsetSec = 0) {
+    if (state.lessonAudioUrl) {
+      try { URL.revokeObjectURL(state.lessonAudioUrl); } catch (e) {}
+    }
+    const url = URL.createObjectURL(blobOrFile);
+    state.lessonAudioUrl = url;
+    state.lessonAudioOffsetSec = Number.isFinite(Number(offsetSec)) ? Number(offsetSec) : 0;
+    if (lessonAudioEl) {
+      lessonAudioEl.src = url;
+    }
+    if (lessonAudioBar) {
+      lessonAudioBar.hidden = false;
+    }
+  }
+
+  function clearLessonAudio() {
+    clearPlayingCardHighlight();
+    state.pendingAudioSeek = null;
+    if (lessonAudioEl) {
+      try { lessonAudioEl.pause(); } catch (e) {}
+      lessonAudioEl.removeAttribute('src');
+      try { lessonAudioEl.load(); } catch (e) {}
+    }
+    if (state.lessonAudioUrl) {
+      try { URL.revokeObjectURL(state.lessonAudioUrl); } catch (e) {}
+      state.lessonAudioUrl = null;
+    }
+    state.lessonAudioOffsetSec = 0;
+    if (lessonAudioBar) {
+      lessonAudioBar.hidden = true;
+    }
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+  }
+
+  if (lessonAudioEl) {
+    lessonAudioEl.addEventListener('loadedmetadata', () => {
+      if (state.pendingAudioSeek != null && Number.isFinite(state.pendingAudioSeek)) {
+        const target = state.pendingAudioSeek;
+        state.pendingAudioSeek = null;
+        try { lessonAudioEl.currentTime = target; } catch (e) {}
+      }
+    });
+    lessonAudioEl.addEventListener('timeupdate', () => {
+      if (!state.lessonAudioUrl || !state.speechItems.length) return;
+      const t = lessonAudioEl.currentTime + state.lessonAudioOffsetSec;
+      let matched = null;
+      let bestTs = -Infinity;
+      for (let i = 0; i < state.speechItems.length; i++) {
+        const s = state.speechItems[i];
+        const ts = Number.isFinite(Number(s.timestampSec)) ? Number(s.timestampSec) : 0;
+        if (ts <= t + 0.35 && ts >= bestTs) {
+          bestTs = ts;
+          matched = s;
+        }
+      }
+      const nextId = matched ? matched.id : null;
+      if (nextId !== state.playingCardId) {
+        clearPlayingCardHighlight();
+        if (nextId) {
+          const el = document.getElementById(nextId);
+          if (el) el.classList.add('speech-card--playing');
+          state.playingCardId = nextId;
+        }
+      }
+    });
+    lessonAudioEl.addEventListener('ended', clearPlayingCardHighlight);
+  }
+
   window.playTimestampAudio = function(seconds, cardId) {
+    const safeSec = Number.isFinite(Number(seconds)) ? Number(seconds) : 0;
     const card = document.getElementById(cardId);
     if (card) {
-      card.classList.remove('card-play-flash');
+      card.classList.remove('speech-card--flash');
       void card.offsetWidth;
-      card.classList.add('card-play-flash');
-      setTimeout(() => card.classList.remove('card-play-flash'), 1300);
+      card.classList.add('speech-card--flash');
+      setTimeout(() => card.classList.remove('speech-card--flash'), 1200);
     }
 
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        if (!state.beepAudioCtx || state.beepAudioCtx.state === 'closed') {
-          state.beepAudioCtx = new AudioCtx();
-        }
-        const ctx = state.beepAudioCtx;
-        if (ctx.state === 'suspended') {
-          ctx.resume().catch(() => {});
-        }
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(440, ctx.currentTime);
-        gain.gain.setValueAtTime(0.1, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.2);
+    if (state.lessonAudioUrl && lessonAudioEl) {
+      const target = Math.max(0, safeSec - state.lessonAudioOffsetSec - 0.3);
+      if (lessonAudioEl.readyState >= 1) {
+        state.pendingAudioSeek = null;
+        try { lessonAudioEl.currentTime = target; } catch (e) {}
+      } else {
+        state.pendingAudioSeek = target;
       }
-    } catch (e) {}
+      if (lessonAudioBar) {
+        lessonAudioBar.hidden = false;
+        lessonAudioBar.scrollIntoView({ block: 'nearest' });
+      }
+      lessonAudioEl.play().catch(() => {});
+      return;
+    }
 
-    showToast(`Переход к секунде ${formatTime(seconds)} аудиозаписи.`);
+    if ('speechSynthesis' in window) {
+      const item = state.speechItems.find((s) => s.id === cardId);
+      const textToRead = cleanTextForSpeech(item ? (item.rawText || item.text || '') : '');
+      if (textToRead) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(textToRead);
+          utter.lang = 'ru-RU';
+          utter.rate = 1.0;
+          const onFinish = () => {
+            if (state.playingCardId === cardId) clearPlayingCardHighlight();
+          };
+          utter.onend = onFinish;
+          utter.onerror = onFinish;
+          clearPlayingCardHighlight();
+          if (card) {
+            card.classList.add('speech-card--playing');
+            state.playingCardId = cardId;
+          }
+          window.speechSynthesis.speak(utter);
+          showToast('Аудиозапись недоступна — озвучиваю текст фразы.');
+          return;
+        } catch (e) {}
+      }
+    }
+
+    showToast('Для этого урока нет аудио: запишите урок или загрузите файл.');
   };
 
   btnSnapBoard.addEventListener('click', () => {
@@ -2321,15 +2564,28 @@ document.addEventListener('DOMContentLoaded', () => {
           const noteHtml = item.note
             ? `<div class="cheat-note">${renderMathHtml(item.note)}</div>`
             : '';
+          const canCalc = Boolean(window.LecMorphFormulaLab && window.LecMorphFormulaLab.canCalculate(item));
           return `
-            <div class="cheat-rule">
-              <div class="cheat-title">${idx + 1}. ${title}</div>
+            <div class="cheat-rule${canCalc ? ' cheat-rule--interactive' : ''}" data-cheat-idx="${idx}"${canCalc ? ' title="Нажмите, чтобы открыть калькулятор формулы"' : ''}>
+              <div class="cheat-rule-head">
+                <div class="cheat-title">${idx + 1}. ${title}</div>
+                ${canCalc ? '<span class="formula-calc-hint">Расчёт</span>' : ''}
+              </div>
               ${formulaHtml}
               ${noteHtml}
             </div>
           `;
         })
         .join('');
+      cheatsheetItems.querySelectorAll('.cheat-rule--interactive').forEach((el) => {
+        el.addEventListener('click', () => {
+          const i = Number(el.getAttribute('data-cheat-idx'));
+          const fObj = state.lastCheatsheet[i];
+          if (fObj && window.LecMorphFormulaLab) {
+            window.LecMorphFormulaLab.open(fObj);
+          }
+        });
+      });
     } else {
       cheatsheetItems.innerHTML = '<p class="cheatsheet-empty">Пока недостаточно формул или тезисов для шпаргалки.</p>';
     }
@@ -2345,7 +2601,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       }
       if (summary.exam_accent) {
-        bullets.push(`<div class="summary-bullet"><strong>⚡ Акцент к контрольной:</strong> ${renderMathHtml(summary.exam_accent)}</div>`);
+        bullets.push(`<div class="summary-bullet"><strong>Акцент к контрольной:</strong> ${renderMathHtml(summary.exam_accent)}</div>`);
       }
       if (summary.homework) {
         bullets.push(`<div class="summary-bullet"><strong>Домашнее задание:</strong> ${renderMathHtml(summary.homework)}</div>`);
@@ -2386,6 +2642,14 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function runGigaChatLessonAnalysis(manualTrigger = false, explicitTopic = '') {
+    if (state.serverStatus !== 'online') {
+      if (state.speechItems.length) {
+        updateCheatsheetAndSummaryLocalFallback();
+      } else if (manualTrigger) {
+        showToast('Для анализа через GigaChat запустите локальный сервер: python server.py');
+      }
+      return;
+    }
     const topicHint = (explicitTopic || (topicFormulaInput ? topicFormulaInput.value.trim() : '')).trim();
     if (!state.speechItems.length && !topicHint) {
       if (manualTrigger) showToast('Запишите урок, запустите демо или введите тему для формул!');
@@ -2542,6 +2806,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (voiceSearchInput) voiceSearchInput.value = '';
     if (searchClearBtn) searchClearBtn.style.display = 'none';
+    state.lastSttStats = null;
+    clearLessonAudio();
   }
 
   btnLoadDemo.addEventListener('click', () => runFullDemoPresentation(false));
@@ -2731,7 +2997,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!trimmedApi || trimmedApi === 'reset' || trimmedApi === 'auto') {
       applyConfiguredApiBaseUrl('');
     } else {
-      applyConfiguredApiBaseUrl(trimmedApi);
+      const normalized = normalizeApiBaseUrl(trimmedApi);
+      const currentApi = getConfiguredApiBaseUrl();
+      if (normalized && normalized !== currentApi) {
+        if (window.confirm(`Подключить LecMorph к внешнему серверу?\n${normalized}\n\nПодтверждайте только для доверенного адреса.`)) {
+          state.authToken = '';
+          state.currentUser = null;
+          localStorage.removeItem('lecmorph_auth_token');
+          localStorage.removeItem('lecmorph_current_user');
+          applyConfiguredApiBaseUrl(normalized);
+        }
+      }
     }
   }
   const demoParam = urlParams.get('demo');
@@ -2855,7 +3131,7 @@ document.addEventListener('DOMContentLoaded', () => {
               <div class="history-item-title">${escapeHtml(item.title || 'Без названия')}</div>
               <div class="history-item-meta">${dateStr} · ${durStr} · ${item.totalWords || 0} сл.</div>
             </div>
-            <button class="history-item-del" type="button" data-del-lesson="${item.id}" title="Удалить урок">✕</button>
+            <button class="history-item-del" type="button" data-del-lesson="${item.id}" title="Удалить урок">&times;</button>
           </div>
         `;
       })
@@ -2896,6 +3172,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function saveCurrentLessonToDb() {
+    if (state.serverStatus !== 'online') return;
     if (state.isSavingLesson) {
       state.pendingLessonSave = true;
       return;
@@ -2935,7 +3212,9 @@ document.addEventListener('DOMContentLoaded', () => {
         state.currentLessonId = saved.id;
         if (!state.currentLessonTitle) state.currentLessonTitle = saved.title;
       }
-      fetchLessonsHistory();
+      if (historyDrawer && historyDrawer.classList.contains('open')) {
+        fetchLessonsHistory();
+      }
     } catch (err) {
       console.warn('Save lesson failed:', err.message);
     } finally {
@@ -3611,8 +3890,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    refreshApiHealthAndBadges();
-    fetchLessonsHistory();
+    await refreshApiHealthAndBadges();
+    if (state.serverStatus === 'online') {
+      fetchLessonsHistory();
+    }
 
     if (btnAuthProfile) btnAuthProfile.addEventListener('click', openAuthModal);
     if (authCloseBtn) authCloseBtn.addEventListener('click', closeAuthModal);
@@ -3736,6 +4017,9 @@ document.addEventListener('DOMContentLoaded', () => {
             await apiFetch('/api/auth/logout', { method: 'POST' });
           }
         } catch (e) {}
+        try {
+          await cancelActiveMediaTranscription(true);
+        } catch (e) {}
         state.authToken = '';
         state.currentUser = null;
         localStorage.removeItem('lecmorph_auth_token');
@@ -3811,10 +4095,39 @@ document.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('settings') === '1') {
       openApiKeysModal();
+    } else if (isGitHubPagesHost() && state.serverStatus !== 'online' && !params.get('demo')) {
+      runFullDemoPresentation(true);
     } else if (!state.currentUser && !localStorage.getItem('lecmorph_auth_skipped') && !params.get('demo') && params.get('guest') !== '1') {
       openAuthModal();
     }
   }
+
+  function countUniqueFormulas() {
+    const seen = new Set();
+    const addFormula = (f) => {
+      if (!f) return;
+      const raw = typeof f === 'string' ? f : (f.latex || f.title || '');
+      const key = String(raw).trim().toLowerCase().replace(/\s+/g, ' ');
+      if (key) seen.add(key);
+    };
+    state.speechItems.forEach((s) => {
+      if (Array.isArray(s.formulas)) s.formulas.forEach(addFormula);
+    });
+    if (Array.isArray(state.lastCheatsheet)) {
+      state.lastCheatsheet.forEach(addFormula);
+    }
+    return seen.size;
+  }
+
+  window.LecMorphEval = {
+    getTranscript: () => state.speechItems
+      .map((s) => String(s.rawText || s.text || '').trim())
+      .filter((t) => t && !t.startsWith('[Снимок доски:'))
+      .join(' ')
+      .trim(),
+    getSttStats: () => state.lastSttStats || null,
+    getFormulaCount: () => countUniqueFormulas(),
+  };
 
   initAuthAndPrivacy();
 

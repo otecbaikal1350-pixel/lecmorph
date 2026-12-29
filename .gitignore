@@ -1,12 +1,16 @@
-# Локальные секреты и API-ключи
+# Локальные секреты, ключи и сертификаты
 api_keys.txt
 .env
 .env.*
+*.pem
+*.key
 
 # Локальная база данных пользователей и конспектов
+*.db
 lecmorph.db
 lecmorph.db-shm
 lecmorph.db-wal
+lecmorph.db-journal
 *.sqlite
 *.sqlite3
 

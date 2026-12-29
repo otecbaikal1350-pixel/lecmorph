@@ -3,11 +3,11 @@ cd /d "%~dp0"
 
 set "PY_CMD="
 py -3 -c "import sys" >nul 2>&1
-if %errorlevel%==0 (
+if not errorlevel 1 (
   set "PY_CMD=py -3"
 ) else (
   python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" >nul 2>&1
-  if %errorlevel%==0 (
+  if not errorlevel 1 (
     set "PY_CMD=python"
   )
 )

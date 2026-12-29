@@ -1,12 +1,29 @@
-# Пример файла конфигурации сервера LecMorph (скопируйте в api_keys.txt при необходимости).
-# По умолчанию каждый пользователь вводит свои ключи на сайте (ALLOW_SHARED_SERVER_KEYS=false).
+# Шаблон настроек сервера LecMorph (необязательный файл)
+# По умолчанию LecMorph работает в многопользовательском режиме (BYOK):
+# каждый пользователь вводит свои API-ключи прямо на сайте, и они хранятся в SQLite (lecmorph.db).
+#
+# При необходимости скопируйте этот файл в api_keys.txt (добавлен в .gitignore).
 
+# Настройки сети и деплоя:
 HOST=127.0.0.1
 PORT=8080
-ALLOW_SHARED_SERVER_KEYS=false
-GIGACHAT_MODEL=GigaChat-2-Max
-GIGACHAT_VERIFY_SSL=false
+# Для деплоя на сервере / VPS или через туннель (CloudPub / Tuna / Cloudflare) раскомментируйте:
+# HOST=0.0.0.0
+# ALLOWED_ORIGINS=https://your-username.github.io
+# TRUST_PROXY=true
 
-# Дополнительные разрешённые CORS-источники (через запятую):
-# https://otecbaikal1350-pixel.github.io уже разрешён по умолчанию.
-# ALLOWED_ORIGINS=https://your-domain.ru
+# Модель GigaChat по умолчанию:
+GIGACHAT_MODEL=GigaChat-2-Max
+
+# Проверка TLS-сертификата Сбера:
+# Если положить корневой сертификат Минцифры в certs/russian_trusted_root_ca.cer,
+# проверка включится автоматически.
+# GIGACHAT_VERIFY_SSL=true
+# GIGACHAT_CA_BUNDLE=certs/russian_trusted_root_ca.cer
+
+# Общие серверные ключи (по умолчанию ВЫКЛЮЧЕНЫ, чтобы посетители не тратили ваш баланс):
+ALLOW_SHARED_SERVER_KEYS=false
+# YANDEX_API_KEY=YOUR_YANDEX_API_KEY
+# YANDEX_FOLDER_ID=YOUR_YANDEX_FOLDER_ID
+# GIGACHAT_AUTH_KEY=YOUR_GIGACHAT_BASE64_AUTH_KEY
+# GIGACHAT_SCOPE=GIGACHAT_API_PERS
