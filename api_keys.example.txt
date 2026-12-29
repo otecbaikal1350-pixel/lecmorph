@@ -1,0 +1,12 @@
+# Пример файла конфигурации сервера LecMorph (скопируйте в api_keys.txt при необходимости).
+# По умолчанию каждый пользователь вводит свои ключи на сайте (ALLOW_SHARED_SERVER_KEYS=false).
+
+HOST=127.0.0.1
+PORT=8080
+ALLOW_SHARED_SERVER_KEYS=false
+GIGACHAT_MODEL=GigaChat-2-Max
+GIGACHAT_VERIFY_SSL=false
+
+# Дополнительные разрешённые CORS-источники (через запятую):
+# https://otecbaikal1350-pixel.github.io уже разрешён по умолчанию.
+# ALLOWED_ORIGINS=https://your-domain.ru

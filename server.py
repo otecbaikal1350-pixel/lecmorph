@@ -29,7 +29,11 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(ROOT_DIR, "lecmorph.db")
+DB_PATH = (
+    os.environ.get("LECMORPH_DB_PATH")
+    or os.environ.get("DB_PATH")
+    or os.path.join(ROOT_DIR, "lecmorph.db")
+)
 API_KEYS_PATH = os.path.join(ROOT_DIR, "api_keys.txt")
 
 YANDEX_STT_URL = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
@@ -51,6 +55,9 @@ SESSION_TTL_DAYS = 30
 MAX_TOKEN_CACHE_ENTRIES = 64
 VERIFY_CACHE_TTL_SEC = 300.0
 MAX_VERIFY_CACHE_ENTRIES = 64
+DEFAULT_ALLOWED_ORIGINS = (
+    "https://otecbaikal1350-pixel.github.io",
+)
 
 _TOKEN_LOCK = threading.Lock()
 _VERIFY_CACHE_LOCK = threading.Lock()
@@ -221,11 +228,12 @@ def _get_server_config() -> dict:
     allowed_origins_raw = _resolve_config_value(
         "ALLOWED_ORIGINS", file_cfg, "", treat_placeholder_empty=False
     )
-    allowed_origins = {
+    allowed_origins = set(DEFAULT_ALLOWED_ORIGINS)
+    allowed_origins.update(
         o.strip().rstrip("/").lower()
         for o in allowed_origins_raw.split(",")
         if o.strip()
-    }
+    )
     return {
         "YANDEX_API_KEY": yandex_api_key,
         "YANDEX_SOURCE": yandex_source,
@@ -1063,12 +1071,14 @@ class LecMorphHandler(BaseHTTPRequestHandler):
         allowed_origin = self._get_allowed_cors_origin()
         if allowed_origin:
             self.send_header("Access-Control-Allow-Origin", allowed_origin)
-            self.send_header("Vary", "Origin")
+            self.send_header("Vary", "Origin, Access-Control-Request-Private-Network")
             self.send_header(
                 "Access-Control-Allow-Headers",
-                "Content-Type, Authorization, X-Yandex-Api-Key, X-Yandex-Folder-Id, X-LecMorph-Guest",
+                "Content-Type, Authorization, X-Yandex-Api-Key, X-Yandex-Folder-Id, X-LecMorph-Guest, X-File-Name",
             )
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, DELETE, OPTIONS")
+            if _clean_str(self.headers.get("Access-Control-Request-Private-Network")).lower() == "true":
+                self.send_header("Access-Control-Allow-Private-Network", "true")
         super().end_headers()
 
     def _send_json(self, status_code: int, payload: dict):
@@ -3063,6 +3073,28 @@ def _run_video_file_job(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _get_lan_ipv4_addresses() -> list:
+    """Return sorted non-loopback IPv4 addresses for LAN access notices."""
+    addrs = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                addrs.add(ip)
+    except OSError:
+        pass
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("192.0.2.1", 80))
+        ip = sock.getsockname()[0]
+        sock.close()
+        if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+            addrs.add(ip)
+    except OSError:
+        pass
+    return sorted(addrs)
+
+
 def main():
     _init_db()
     mimetypes.add_type("application/javascript", ".js")
@@ -3079,6 +3111,12 @@ def main():
     display_host = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host
     url = f"http://{display_host}:{port}/"
     print(f"LecMorph server running at {url} (bind={host})")
+    if host == "0.0.0.0":
+        lan_ips = _get_lan_ipv4_addresses()
+        if lan_ips:
+            lan_urls = ", ".join(f"http://{ip}:{port}/" for ip in lan_ips)
+            print(f"Local network URL(s):  {lan_urls}")
+        print("GitHub Pages frontend:  https://otecbaikal1350-pixel.github.io/lecmorph/")
     print(f"API keys storage:       SQLite ({DB_PATH}) — per-user BYOK")
     if cfg["ALLOW_SHARED_SERVER_KEYS"]:
         print(f"Shared fallback keys:   ENABLED ({API_KEYS_PATH})")

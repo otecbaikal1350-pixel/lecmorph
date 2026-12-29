@@ -161,6 +161,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const settingsGroupGigaChat = document.getElementById('settings-group-gigachat');
   const guideDetailsYandex = document.getElementById('guide-details-yandex');
   const guideDetailsGigaChat = document.getElementById('guide-details-gigachat');
+  const settingsGroupBackend = document.getElementById('settings-group-backend');
+  const customBackendUrlInput = document.getElementById('custom-backend-url');
+  const btnBackendUrlApply = document.getElementById('btn-backend-url-apply');
+  const btnBackendUrlReset = document.getElementById('btn-backend-url-reset');
+  const keyStatusBackend = document.getElementById('key-status-backend');
 
   const authModalOverlay = document.getElementById('auth-modal-overlay');
   const authModalTitle = document.getElementById('auth-modal-title');
@@ -898,10 +903,7 @@ document.addEventListener('DOMContentLoaded', () => {
       sampleRateHertz: '16000',
       literature_text: 'true',
     });
-    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
-      return `/api/yandex/stt?${params.toString()}`;
-    }
-    return `http://localhost:8080/api/yandex/stt?${params.toString()}`;
+    return `${getApiBaseUrl()}/api/yandex/stt?${params.toString()}`;
   }
 
   function findBestSplitIndex(float32Data, start, maxSamples, sampleRate) {
@@ -1220,19 +1222,38 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function setBackendStatusIndicator(status) {
+    if (!keyStatusBackend) return;
+    keyStatusBackend.classList.remove('ready', 'error', 'warn');
+    if (status === 'online') {
+      keyStatusBackend.textContent = 'ПОДКЛЮЧЕН';
+      keyStatusBackend.classList.add('ready');
+    } else if (status === 'checking') {
+      keyStatusBackend.textContent = 'ПРОВЕРКА...';
+      keyStatusBackend.classList.add('warn');
+    } else {
+      keyStatusBackend.textContent = 'НЕ ДОСТУПЕН';
+      keyStatusBackend.classList.add('error');
+    }
+  }
+
   function updateApiStatusBadges() {
     const health = state.serverHealth || {};
     const status = state.serverStatus;
     const savedY = state.savedKeys && state.savedKeys.yandex ? state.savedKeys.yandex : null;
     const savedG = state.savedKeys && state.savedKeys.gigachat ? state.savedKeys.gigachat : null;
 
+    setBackendStatusIndicator(status);
+
     if (status === 'file_protocol' || status === 'offline') {
       const isFile = status === 'file_protocol';
       const isLocalHost = isFile || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      const apiBase = getApiBaseUrl();
+      const hasExternalBackend = isGitHubPagesHost() || Boolean(getConfiguredApiBaseUrl());
       const noticeHtml = isFile
         ? 'Страница открыта как файл (<code>file://</code>) — микрофон и сервер недоступны. Запустите <code>start_lecmorph.bat</code> и перейдите на <a href="http://localhost:8080/">http://localhost:8080/</a>.'
-        : (isLocalHost
-            ? 'Локальный сервер <code>server.py</code> не отвечает. Запустите <code>start_lecmorph.bat</code> и обновите страницу.'
+        : ((isLocalHost || hasExternalBackend)
+            ? `Сервер бэкенда (<code>${escapeHtml(apiBase || window.location.origin)}</code>) не отвечает. Запустите <code>start_lecmorph.bat</code> (или <code>start_lecmorph_network.bat</code> для сети) на ПК и обновите страницу — или <a href="#backend" data-open-backend-settings="1">укажите адрес сервера</a>.`
             : 'Сервер временно недоступен. Попробуйте обновить страницу чуть позже.');
 
       setWhisperBadgeStyle(isFile ? 'Нужен localhost' : 'Нет сервера', 'warn');
@@ -1652,11 +1673,58 @@ document.addEventListener('DOMContentLoaded', () => {
     return out;
   }
 
+  const API_BASE_STORAGE_KEY = 'lecmorph_api_base';
+  const DEFAULT_LOCAL_BACKEND_URL = 'http://localhost:8080';
+
+  function normalizeApiBaseUrl(rawUrl) {
+    const raw = String(rawUrl || '').trim();
+    if (!raw) return '';
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isGitHubPagesHost() {
+    const host = (window.location.hostname || '').toLowerCase();
+    return host === 'github.io' || host.endsWith('.github.io');
+  }
+
+  function getConfiguredApiBaseUrl() {
+    try {
+      return normalizeApiBaseUrl(localStorage.getItem(API_BASE_STORAGE_KEY) || '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function applyConfiguredApiBaseUrl(rawUrl) {
+    const raw = String(rawUrl || '').trim();
+    if (!raw) {
+      try { localStorage.removeItem(API_BASE_STORAGE_KEY); } catch (e) {}
+      return { ok: true, url: '' };
+    }
+    const normalized = normalizeApiBaseUrl(raw);
+    if (!normalized) {
+      return { ok: false, error: 'Введите корректный URL сервера (например, http://localhost:8080 или https://...).' };
+    }
+    try { localStorage.setItem(API_BASE_STORAGE_KEY, normalized); } catch (e) {}
+    return { ok: true, url: normalized };
+  }
+
   function getApiBaseUrl() {
+    const custom = getConfiguredApiBaseUrl();
+    if (custom) return custom;
+    if (isGitHubPagesHost() || window.location.protocol === 'file:') {
+      return DEFAULT_LOCAL_BACKEND_URL;
+    }
     if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
       return '';
     }
-    return 'http://localhost:8080';
+    return DEFAULT_LOCAL_BACKEND_URL;
   }
 
   async function callGigaChatApi(path, bodyObj) {
@@ -2659,6 +2727,15 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const urlParams = new URLSearchParams(window.location.search);
+  const apiParam = urlParams.get('api');
+  if (apiParam !== null) {
+    const trimmedApi = apiParam.trim();
+    if (!trimmedApi || trimmedApi === 'reset' || trimmedApi === 'auto') {
+      applyConfiguredApiBaseUrl('');
+    } else {
+      applyConfiguredApiBaseUrl(trimmedApi);
+    }
+  }
   const demoParam = urlParams.get('demo');
   if (demoParam) {
     const isInstant = demoParam === 'instant' || demoParam === 'fast';
@@ -3095,6 +3172,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (customGigaChatScopeSelect) {
       customGigaChatScopeSelect.value = (savedG && savedG.scope) || '';
     }
+    if (customBackendUrlInput) {
+      customBackendUrlInput.value = getConfiguredApiBaseUrl();
+      customBackendUrlInput.placeholder = isGitHubPagesHost() ? DEFAULT_LOCAL_BACKEND_URL : window.location.origin;
+    }
 
     if (guideDetailsYandex) guideDetailsYandex.open = focusSection === 'yandex-guide';
     if (guideDetailsGigaChat) guideDetailsGigaChat.open = focusSection === 'gigachat-guide';
@@ -3106,9 +3187,11 @@ document.addEventListener('DOMContentLoaded', () => {
     apiKeysModalOverlay.classList.remove('hidden');
 
     const scrollTarget =
-      focusSection === 'yandex' || focusSection === 'yandex-guide'
-        ? settingsGroupYandex
-        : (focusSection === 'gigachat' || focusSection === 'gigachat-guide' ? settingsGroupGigaChat : null);
+      focusSection === 'backend'
+        ? settingsGroupBackend
+        : (focusSection === 'yandex' || focusSection === 'yandex-guide'
+          ? settingsGroupYandex
+          : (focusSection === 'gigachat' || focusSection === 'gigachat-guide' ? settingsGroupGigaChat : null));
     if (scrollTarget) {
       requestAnimationFrame(() => scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
@@ -3262,6 +3345,61 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnGigaChatChangeKey) btnGigaChatChangeKey.addEventListener('click', () => openApiKeysModal('gigachat'));
     if (btnGigaChatGuideLink) btnGigaChatGuideLink.addEventListener('click', () => openApiKeysModal('gigachat-guide'));
 
+    async function handleBackendUrlApply(rawVal, { showFeedback = true } = {}) {
+      const prevConfigured = getConfiguredApiBaseUrl();
+      const res = applyConfiguredApiBaseUrl(rawVal);
+      if (!res.ok) {
+        if (showFeedback) showToast(res.error);
+        if (customBackendUrlInput) customBackendUrlInput.focus();
+        return false;
+      }
+      if (customBackendUrlInput) customBackendUrlInput.value = res.url;
+      if (res.url === prevConfigured && !showFeedback) {
+        return true;
+      }
+      state.serverStatus = 'checking';
+      updateApiStatusBadges();
+      await refreshApiHealthAndBadges({ forceVerify: true });
+      await fetchLessonsHistory();
+      if (showFeedback) {
+        const targetLabel = getApiBaseUrl() || window.location.origin;
+        showToast(
+          state.serverStatus === 'online'
+            ? `Подключено к серверу ${targetLabel}`
+            : `Сервер ${targetLabel} сейчас не отвечает`
+        );
+      }
+      return true;
+    }
+
+    [yandexServerNotice, gigachatServerNotice].forEach(noticeEl => {
+      if (!noticeEl) return;
+      noticeEl.addEventListener('click', (e) => {
+        const link = e.target && e.target.closest ? e.target.closest('[data-open-backend-settings]') : null;
+        if (!link) return;
+        e.preventDefault();
+        openApiKeysModal('backend');
+      });
+    });
+    if (btnBackendUrlApply) {
+      btnBackendUrlApply.addEventListener('click', () => {
+        handleBackendUrlApply(customBackendUrlInput ? customBackendUrlInput.value : '');
+      });
+    }
+    if (btnBackendUrlReset) {
+      btnBackendUrlReset.addEventListener('click', () => {
+        handleBackendUrlApply('');
+      });
+    }
+    if (customBackendUrlInput) {
+      customBackendUrlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleBackendUrlApply(customBackendUrlInput.value);
+        }
+      });
+    }
+
     if (menuApiKeys) {
       menuApiKeys.addEventListener('click', () => {
         fabDropdown.classList.remove('show');
@@ -3374,6 +3512,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnApiKeysSave) {
       btnApiKeysSave.addEventListener('click', async () => {
         if (btnApiKeysSave.disabled) return;
+        if (customBackendUrlInput) {
+          const typedUrl = customBackendUrlInput.value.trim();
+          const currentUrl = getConfiguredApiBaseUrl();
+          if (typedUrl !== currentUrl) {
+            const backendOk = await handleBackendUrlApply(typedUrl, { showFeedback: true });
+            if (!backendOk) return;
+            if (state.serverStatus !== 'online') return;
+          }
+        }
         const candidate = readAndValidateModalKeys();
         if (!candidate) return;
         const prevText = btnApiKeysSave.textContent;

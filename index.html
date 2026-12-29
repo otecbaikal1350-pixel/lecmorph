@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <script async id="katex-script" src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308080c'/%3E%3Cpath d='M18 4C18.8 8.2 20.2 11.2 22.8 13C19.6 12.4 16.4 12.4 13.2 13C15.8 11.2 17.2 8.2 18 4Z' fill='%23655EE8'/%3E%3Cpath d='M4 16C8.2 15.2 11.2 13.8 13 11.2C12.4 14.4 12.4 17.6 13 20.8C11.2 18.2 8.2 16.8 4 16Z' fill='%235752DC'/%3E%3Cpath d='M18 28C17.2 23.8 15.8 20.8 13.2 19C16.4 19.6 19.6 19.6 22.8 19C20.2 20.8 18.8 23.8 18 28Z' fill='%239455F5'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=20261227d">
+  <link rel="stylesheet" href="style.css?v=20261230a">
 </head>
 <body>
 
@@ -858,6 +858,25 @@
           Ваши API-ключи Yandex SpeechKit и Сбер GigaChat сохраняются в базе данных (<code>lecmorph.db</code>) с привязкой к вашему аккаунту и никогда не возвращаются в браузер в открытом виде.
         </p>
 
+        <div class="settings-group" id="settings-group-backend">
+          <div class="settings-group-header">
+            <div class="group-title-box">
+              <span class="group-badge whisper">Server</span>
+              <h4>Сервер бэкенда (SQLite и API)</h4>
+            </div>
+            <span class="key-status-indicator" id="key-status-backend">Проверка...</span>
+          </div>
+          <p class="field-hint" id="hint-backend-url">На GitHub Pages по умолчанию используется локальный сервер <code>http://localhost:8080</code>. Для другого устройства в локальной сети откройте <code>http://IP-ПК:8080/</code> напрямую (после запуска <code>start_lecmorph_network.bat</code>) или укажите HTTPS-адрес туннеля.</p>
+          <div class="form-field">
+            <label for="custom-backend-url">URL Python-сервера (пусто — режим по умолчанию):</label>
+            <div class="input-with-action">
+              <input type="url" id="custom-backend-url" placeholder="http://localhost:8080" autocomplete="off" spellcheck="false">
+              <button class="btn btn-secondary" type="button" id="btn-backend-url-apply">Подключить</button>
+              <button class="btn btn-secondary" type="button" id="btn-backend-url-reset">Сброс</button>
+            </div>
+          </div>
+        </div>
+
         <div class="settings-group" id="settings-group-yandex">
           <div class="settings-group-header">
             <div class="group-title-box">
@@ -939,6 +958,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261227d"></script>
+  <script src="app.js?v=20261230a"></script>
 </body>
 </html>

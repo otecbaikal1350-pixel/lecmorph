@@ -2095,6 +2095,11 @@ code {
   min-width: 0;
 }
 
+.input-with-action .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .form-field input,
 .form-field select {
   width: 100%;
